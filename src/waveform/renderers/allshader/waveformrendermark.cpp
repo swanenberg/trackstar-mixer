@@ -663,6 +663,9 @@ void allshader::WaveformRenderMark::updateMarkImage(WaveformMarkPointer pMark) {
         pGraphics->updateTexture(m_waveformRenderer->getContext(),
                 pMark->generateImage(
                         m_waveformRenderer->getDevicePixelRatio()));
+        // TrackStar: clear the flag, otherwise the image is regenerated every frame from now on
+        // (texture + mipmaps on the GUI thread → the waveform stalls).
+        pGraphics->m_obsolete = false;
     }
 }
 void allshader::WaveformRenderMark::updateEndMarkImage(WaveformMarkPointer pMark) {
@@ -678,6 +681,7 @@ void allshader::WaveformRenderMark::updateEndMarkImage(WaveformMarkPointer pMark
         pGraphics->updateTexture(m_waveformRenderer->getContext(),
                 pMark->generateEndImage(
                         m_waveformRenderer->getDevicePixelRatio()));
+        pGraphics->m_obsolete = false;
     }
 }
 
