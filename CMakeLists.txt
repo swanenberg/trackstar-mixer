@@ -1670,6 +1670,8 @@ add_library(
   src/track/trackref.cpp
   src/trackstar/botservice.cpp
   src/trackstar/bridge.cpp
+  src/trackstar/devicewatch.cpp
+  src/trackstar/stallwatch.cpp
   src/trackstar/tuning.cpp
   src/trackstar/wtrackstarbot.cpp
   src/util/autofilereloader.cpp

@@ -248,9 +248,10 @@ void SoundManager::clearDeviceList(bool sleepAfterClosing) {
     m_pErrorDevice.clear();
 
     // deinitialize in case of PortAudio so the devices are updated
-    if (isPipewireSelected()) {
-        m_pEnumerator->deinitialize();
-    }
+    // TrackStar: upstream only did this with PipeWire selected, so with PortAudio (macOS) the
+    // enumerator stayed initialised and new devices (a Bluetooth speaker paired while running)
+    // never appeared until a restart. PortAudio needs Pa_Terminate/Pa_Initialize to re-scan.
+    m_pEnumerator->deinitialize();
 }
 
 QList<mixxx::audio::SampleRate> SoundManager::getSampleRates(const QString& api) const {

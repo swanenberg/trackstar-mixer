@@ -22,6 +22,10 @@ class TrackCollectionManager;
 class Library;
 class SkinControls;
 class TrackStarBridge;
+namespace trackstar {
+class DeviceWatch;
+class StallWatch;
+} // namespace trackstar
 class ControlPushButton;
 struct LibraryScanResultSummary;
 
@@ -148,6 +152,8 @@ class CoreServices : public QObject {
 
     std::unique_ptr<SkinControls> m_pSkinControls;
     std::unique_ptr<TrackStarBridge> m_pTrackStarBridge; // TrackStar DJ suite: local JSON/TCP bridge
+    std::unique_ptr<trackstar::DeviceWatch> m_pTrackStarDeviceWatch; // audio-output hotplug prompt
+    std::unique_ptr<trackstar::StallWatch> m_pTrackStarStallWatch;   // GUI-thread stall log
     std::unique_ptr<ControlPushButton> m_pTouchShift;
 
     Timer m_runtime_timer;

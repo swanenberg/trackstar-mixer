@@ -39,6 +39,8 @@
 #include "skin/skincontrols.h"
 #include "trackstar/botservice.h"
 #include "trackstar/bridge.h"
+#include "trackstar/devicewatch.h"
+#include "trackstar/stallwatch.h"
 #include "skin/skinloader.h"
 #ifdef MIXXX_USE_QML
 #include <QQuickWindow>
@@ -788,6 +790,10 @@ void CoreServices::initialize(QApplication* pApp) {
     // The Bot lives in the Mixer: start its windowless helper now, and give its RobotDJ MIDI port a
     // moment to appear, because the controllers are scanned right after this (no MIDI hotplug).
     trackstar::ensureBotService(pConfig, 4000);
+    // Audio-output hotplug (Bluetooth speaker paired while running → "Switch to …?") and the
+    // GUI-thread stall log for waveform diagnostics.
+    m_pTrackStarDeviceWatch = std::make_unique<trackstar::DeviceWatch>(m_pSoundManager.get(), pConfig);
+    m_pTrackStarStallWatch = std::make_unique<trackstar::StallWatch>(pConfig);
 
     // Load tracks in args.qlMusicFiles (command line arguments) into player
     // 1 and 2:
@@ -946,6 +952,10 @@ void CoreServices::finalize() {
 
     qDebug() << t.elapsed(false).debugMillisWithUnit() << "saving configuration";
     m_pSettingsManager->save();
+
+    // TrackStar watchers use the SoundManager and the GUI thread: stop them first
+    m_pTrackStarDeviceWatch.reset();
+    m_pTrackStarStallWatch.reset();
 
     // SoundManager depend on Engine and Config
     qDebug() << t.elapsed(false).debugMillisWithUnit() << "deleting SoundManager";
