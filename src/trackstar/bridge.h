@@ -10,6 +10,15 @@
 //   {"id":4,"cmd":"load_id","group":"[Channel2]","track_id":2101,"play":false}
 //   {"id":5,"cmd":"subscribe","keys":[["[Channel1]","play"]]}   events: {"ev":"co","group":..,"key":..,"value":..}
 //   {"id":6,"cmd":"stream","interval":250}                 events: {"ev":"pos","d":{"[Channel1]":{...},...}}
+// Library handoff (TrackStar DJ Ready writes to mixxxdb.sqlite while the Mixer runs):
+//   {"id":7,"cmd":"release_tracks","track_ids":[..],"locations":[..]}
+//       -> {"ok":bool,"busy":[{group,track_id,title,artist}],"ejected":[{group,track_id}],"cached":[ids]}
+//       a paused deck/sampler holding one of the tracks is ejected (the Mixer would otherwise write
+//       its in-memory copy back over Ready's rows); a playing one is reported as busy and kept.
+//   {"id":8,"cmd":"tracks_cached","track_ids":[..]}        -> {"cached":[ids still held in memory]}
+//   {"id":9,"cmd":"tracks_changed","track_ids":[..],"locations":[..],"tracks_added":[..],
+//        "playlists":[ids],"playlists_added":[ids],"refresh":bool}  -> rows are re-read from the DB,
+//       the table/sidebar models update; the caller then re-loads the ejected decks with load_id.
 // Events without a request: {"ev":"hello"}, {"ev":"track_loaded","group":..,"track":{...}}, {"ev":"play",...},
 // {"ev":"handoff_button","value":..} ([TrackStar],handoff — created here, skin independent).
 //
@@ -18,11 +27,13 @@
 
 #include <QByteArray>
 #include <QHash>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
 #include <QObject>
 #include <QSet>
 #include <QString>
+#include <QStringList>
 #include <QTcpServer>
 #include <QTimer>
 #include <memory>
@@ -31,7 +42,9 @@
 #include "control/controlproxy.h"
 #include "control/controlpushbutton.h"
 #include "preferences/usersettings.h"
+#include "track/trackid.h"
 
+class Library;
 class PlayerManager;
 class TrackCollectionManager;
 class QTcpSocket;
@@ -43,6 +56,7 @@ class TrackStarBridge : public QObject {
 
     TrackStarBridge(PlayerManager* pPlayerManager,
             TrackCollectionManager* pTrackCollectionManager,
+            Library* pLibrary,
             UserSettingsPointer pConfig,
             QObject* pParent = nullptr);
     ~TrackStarBridge() override;
@@ -70,9 +84,16 @@ class TrackStarBridge : public QObject {
     QJsonObject trackInfo(const QString& group);
     bool watch(const QString& group, const QString& key);
     QJsonObject loadTrackById(const QJsonObject& msg);
+    QStringList playerGroups() const;
+    QSet<TrackId> resolveTrackIds(const QJsonObject& msg, const char* idsKey = "track_ids",
+            const char* locationsKey = "locations");
+    QJsonArray cachedTrackIds(const QSet<TrackId>& ids) const;
+    QJsonObject releaseTracks(const QJsonObject& msg);
+    QJsonObject tracksChanged(const QJsonObject& msg);
 
     PlayerManager* m_pPlayerManager;
     TrackCollectionManager* m_pTrackCollectionManager;
+    Library* m_pLibrary;
     UserSettingsPointer m_pConfig;
 
     QTcpServer m_server;

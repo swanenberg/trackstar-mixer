@@ -12,16 +12,23 @@
 
 #include "control/controlobject.h"
 #include "engine/engine.h"
+#include "library/dao/playlistdao.h"
+#include "library/basetrackcache.h"
+#include "library/dao/trackdao.h"
+#include "library/library.h"
+#include "library/trackcollection.h"
 #include "library/trackcollectionmanager.h"
 #include "mixer/basetrackplayer.h"
 #include "mixer/playermanager.h"
+#include "track/globaltrackcache.h"
 #include "track/track.h"
+#include "util/fileinfo.h"
 #include "util/versionstore.h"
 #include "widget/wlabel.h"
 
 namespace {
 const QString kGroup = QStringLiteral("[TrackStar]");
-const QString kBridgeVersion = QStringLiteral("0.2.0");
+const QString kBridgeVersion = QStringLiteral("0.3.0");
 constexpr qint64 kDoubleTapGuardMs = 600; // PlayerManager clones the deck on a 2nd load within 0.5 s
 
 QString slotKey(const QString& group, const QString& key) {
@@ -31,11 +38,13 @@ QString slotKey(const QString& group, const QString& key) {
 
 TrackStarBridge::TrackStarBridge(PlayerManager* pPlayerManager,
         TrackCollectionManager* pTrackCollectionManager,
+        Library* pLibrary,
         UserSettingsPointer pConfig,
         QObject* pParent)
         : QObject(pParent),
           m_pPlayerManager(pPlayerManager),
           m_pTrackCollectionManager(pTrackCollectionManager),
+          m_pLibrary(pLibrary),
           m_pConfig(pConfig) {
     // Suite controls, independent of the skin: the BOT button in the skin binds to these.
     m_pHandoff = std::make_unique<ControlPushButton>(ConfigKey(kGroup, QStringLiteral("handoff")), true, 0.0);
@@ -293,6 +302,198 @@ QJsonObject TrackStarBridge::loadTrackById(const QJsonObject& msg) {
     return {{"ok", true}, {"track_id", id}, {"title", pTrack->getTitle()}, {"artist", pTrack->getArtist()}};
 }
 
+// ---------------------------------------------------------------- library handoff
+//
+// TrackStar DJ Ready writes grids, cues, colours, comments, playlists and relocations straight
+// into mixxxdb.sqlite. While the Mixer runs that is only safe for rows it does NOT hold in
+// memory: a loaded track is a live Track object that is written back to the database when it is
+// unloaded (and the table view caches rows). So Ready asks first (release_tracks), writes, and
+// tells the Mixer afterwards (tracks_changed) — all on the main thread, see bridge.h.
+
+QStringList TrackStarBridge::playerGroups() const {
+    QStringList groups;
+    if (!m_pPlayerManager) {
+        return groups;
+    }
+    for (int i = 0; i < m_pPlayerManager->numberOfDecks(); ++i) {
+        groups.append(PlayerManager::groupForDeck(i));
+    }
+    for (int i = 0; i < m_pPlayerManager->numberOfSamplers(); ++i) {
+        groups.append(PlayerManager::groupForSampler(i));
+    }
+    for (int i = 0; i < m_pPlayerManager->numberOfPreviewDecks(); ++i) {
+        groups.append(PlayerManager::groupForPreviewDeck(i));
+    }
+    return groups;
+}
+
+QSet<TrackId> TrackStarBridge::resolveTrackIds(const QJsonObject& msg,
+        const char* idsKey,
+        const char* locationsKey) {
+    QSet<TrackId> ids;
+    for (const QJsonValue& v : msg.value(QLatin1String(idsKey)).toArray()) {
+        const int id = v.toInt(-1);
+        if (id > 0) {
+            ids.insert(TrackId(QVariant(id)));
+        }
+    }
+    const QJsonArray locations = msg.value(QLatin1String(locationsKey)).toArray();
+    if (!locations.isEmpty() && m_pTrackCollectionManager) {
+        QList<mixxx::FileInfo> files;
+        for (const QJsonValue& v : locations) {
+            files.append(mixxx::FileInfo(v.toString()));
+        }
+        TrackDAO& dao = m_pTrackCollectionManager->internalCollection()->getTrackDAO();
+        const QList<TrackId> resolved = dao.resolveTrackIds(
+                files, TrackDAO::ResolveTrackIdFlag::ResolveOnly); // lookup only, never adds
+        for (const TrackId& id : resolved) {
+            if (id.isValid()) {
+                ids.insert(id);
+            }
+        }
+    }
+    return ids;
+}
+
+QJsonArray TrackStarBridge::cachedTrackIds(const QSet<TrackId>& ids) const {
+    // The library table keeps the most recently rendered *dirty* track alive (a loaded deck
+    // track is dirty: play counter, analysis). Drop that hold first, otherwise an ejected track
+    // never leaves the cache — upstream Mixxx only saves it at shutdown or when another dirty
+    // row is rendered. Harmless when it holds some other track: it is a cache.
+    if (m_pTrackCollectionManager) {
+        if (auto pSource = m_pTrackCollectionManager->internalCollection()->getTrackSource()) {
+            pSource->resetRecentTrack();
+        }
+    }
+    QJsonArray cached;
+    for (const TrackId& id : ids) {
+        // Lookup only — the locker is released at the end of the statement, the pointer right
+        // after, so a last reference dropped here is evicted (and saved) synchronously, not under
+        // the cache lock.
+        TrackPointer pTrack = GlobalTrackCacheLocker().lookupTrackById(id);
+        const bool held = static_cast<bool>(pTrack);
+        pTrack.reset();
+        if (held) {
+            cached.append(id.toVariant().toInt());
+        }
+    }
+    return cached;
+}
+
+QJsonObject TrackStarBridge::releaseTracks(const QJsonObject& msg) {
+    if (!m_pPlayerManager || !m_pTrackCollectionManager) {
+        return {{"err", "no player manager"}};
+    }
+    const QSet<TrackId> ids = resolveTrackIds(msg);
+    QJsonArray busy;
+    QJsonArray ejected;
+    const QStringList groups = playerGroups();
+    for (const QString& group : groups) {
+        BaseTrackPlayer* pPlayer = m_pPlayerManager->getPlayer(group);
+        if (!pPlayer) {
+            continue;
+        }
+        TrackPointer pTrack = pPlayer->getLoadedTrack();
+        if (!pTrack || !ids.contains(pTrack->getId())) {
+            continue;
+        }
+        QJsonObject item{{"group", group},
+                {"track_id", pTrack->getId().toVariant().toInt()},
+                {"title", pTrack->getTitle()},
+                {"artist", pTrack->getArtist()}};
+        if (value(group, QStringLiteral("play")) > 0) {
+            busy.append(item);
+            continue;
+        }
+        pTrack.reset(); // our reference must not keep the track alive after the eject
+        // The real eject: EngineBuffer::ejectTrack() → trackLoaded(nullptr) → the player unloads.
+        // (slotLoadTrack(nullptr) only clears the player; the engine and its reader kept the
+        // track alive.) The "quick second press re-loads the last ejected track" branch cannot
+        // trigger here: we only eject a deck that has a track loaded.
+        pPlayer->slotEjectTrack(1.0);
+        ejected.append(item);
+    }
+    // Whoever still holds the ejected track (the deck widgets keep the last one until the next
+    // load): flush its unsaved in-memory state (play counter, cues edited in the Mixer) to the
+    // database NOW, so Ready writes on top of the latest state and nothing is written back over
+    // Ready's row later. tracks_changed then re-reads the row into the same object.
+    QSet<TrackId> busyIds;
+    for (const QJsonValue& v : busy) {
+        busyIds.insert(TrackId(QVariant(v.toObject().value("track_id").toInt())));
+    }
+    int flushed = 0;
+    for (const TrackId& id : ids) {
+        if (busyIds.contains(id)) {
+            continue;
+        }
+        TrackPointer pTrack = GlobalTrackCacheLocker().lookupTrackById(id);
+        if (pTrack && pTrack->isDirty()) {
+            m_pTrackCollectionManager->saveTrack(pTrack);
+            ++flushed;
+        }
+    }
+    return {{"ok", busy.isEmpty()},
+            {"busy", busy},
+            {"ejected", ejected},
+            {"flushed", flushed},
+            {"cached", cachedTrackIds(ids)}};
+}
+
+QJsonObject TrackStarBridge::tracksChanged(const QJsonObject& msg) {
+    if (!m_pTrackCollectionManager) {
+        return {{"err", "no track collection"}};
+    }
+    TrackCollection* pCollection = m_pTrackCollectionManager->internalCollection();
+    const QSet<TrackId> changed = resolveTrackIds(msg);
+    const QSet<TrackId> added = resolveTrackIds(msg, "tracks_added", "locations_added");
+    TrackDAO& trackDao = pCollection->getTrackDAO();
+    // A track the Mixer still holds in memory (ejected from a deck, or loaded in one) gets its
+    // row re-read into the live object, so a later load or save uses Ready's data.
+    int refreshed = 0;
+    for (const TrackId& id : changed) {
+        TrackPointer pTrack = GlobalTrackCacheLocker().lookupTrackById(id);
+        if (pTrack && trackDao.refreshTrackFromDb(pTrack)) {
+            ++refreshed;
+        }
+    }
+    if (!changed.isEmpty()) {
+        emit trackDao.tracksChanged(changed); // BaseTrackCache re-reads these rows
+    }
+    if (!added.isEmpty()) {
+        emit trackDao.tracksAdded(added);
+    }
+    PlaylistDAO& playlistDao = pCollection->getPlaylistDAO();
+    QSet<int> playlists;
+    for (const QJsonValue& v : msg.value("playlists").toArray()) {
+        if (v.toInt(-1) > 0) {
+            playlists.insert(v.toInt());
+        }
+    }
+    int playlistsAdded = 0;
+    for (const QJsonValue& v : msg.value("playlists_added").toArray()) {
+        if (v.toInt(-1) > 0) {
+            emit playlistDao.added(v.toInt()); // sidebar features rebuild their list
+            playlists.insert(v.toInt());
+            ++playlistsAdded;
+        }
+    }
+    if (!playlists.isEmpty()) {
+        emit playlistDao.playlistContentChanged(playlists);
+        emit playlistDao.tracksAdded(playlists); // an open PlaylistTableModel re-selects
+    }
+    const bool refreshModels = msg.value("refresh").toBool(false) || !added.isEmpty();
+    if (refreshModels && m_pLibrary) {
+        m_pLibrary->slotRefreshLibraryModels();
+    }
+    return {{"ok", true},
+            {"tracks", static_cast<int>(changed.size())},
+            {"refreshed", refreshed},
+            {"tracks_added", static_cast<int>(added.size())},
+            {"playlists", static_cast<int>(playlists.size())},
+            {"playlists_added", playlistsAdded},
+            {"models_refreshed", refreshModels}};
+}
+
 // ---------------------------------------------------------------- commands
 
 QJsonObject TrackStarBridge::handle(const QJsonObject& msg, QTcpSocket* pClient) {
@@ -350,6 +551,28 @@ QJsonObject TrackStarBridge::handle(const QJsonObject& msg, QTcpSocket* pClient)
     }
     if (cmd == QLatin1String("load_id")) {
         return loadTrackById(msg);
+    }
+    if (cmd == QLatin1String("release_tracks")) {
+        return releaseTracks(msg);
+    }
+    if (cmd == QLatin1String("track_refs")) {
+        // Diagnostics: how many strong references the Mixer still holds on a track (0 = not cached).
+        const TrackId id(QVariant(msg.value("track_id").toInt(-1)));
+        TrackPointer pTrack = GlobalTrackCacheLocker().lookupTrackById(id);
+        const long refs = pTrack ? pTrack.use_count() - 1 : 0;
+        QJsonObject out{{"track_id", msg.value("track_id")}, {"refs", static_cast<int>(refs)}};
+        if (pTrack) {
+            out.insert("dirty", pTrack->isDirty());
+            out.insert("title", pTrack->getTitle());
+        }
+        pTrack.reset();
+        return out;
+    }
+    if (cmd == QLatin1String("tracks_cached")) {
+        return {{"cached", cachedTrackIds(resolveTrackIds(msg))}};
+    }
+    if (cmd == QLatin1String("tracks_changed")) {
+        return tracksChanged(msg);
     }
     if (cmd == QLatin1String("subscribe")) {
         int n = 0;

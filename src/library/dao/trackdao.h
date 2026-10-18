@@ -80,6 +80,9 @@ class TrackDAO : public QObject, public virtual DAO, public virtual GlobalTrackC
 
     // Only used by friend class TrackCollection, but public for testing!
     bool saveTrack(Track* pTrack) const;
+    // TrackStar: re-read a cached track's row (+ cues) into the live object after an
+    // external write (library handoff). Returns false when the row is gone.
+    bool refreshTrackFromDb(const TrackPointer& pTrack) const;
 
     /// Update the play counter properties according to the corresponding
     /// aggregated properties obtained from the played history.

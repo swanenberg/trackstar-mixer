@@ -22,7 +22,9 @@ const mixxx::Logger kLogger("MixxxDb");
 
 const QString kType = QStringLiteral("QSQLITE");
 
-const QString kConnectOptions = QStringLiteral("QSQLITE_OPEN_URI");
+// TrackStar: Ready writes to the same database while the Mixer runs (bridge handoff); a short
+// busy timeout lets a save in the Mixer wait for Ready's transaction instead of failing at once.
+const QString kConnectOptions = QStringLiteral("QSQLITE_OPEN_URI;QSQLITE_BUSY_TIMEOUT=5000");
 
 const QString kUriPrefix = QStringLiteral("file://");
 

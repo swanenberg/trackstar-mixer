@@ -1373,18 +1373,10 @@ struct ColumnPopulator {
 
 }  // namespace
 
-TrackPointer TrackDAO::getTrackById(TrackId trackId) const {
-    if (!trackId.isValid()) {
-        return nullptr;
-    }
-
-    // The GlobalTrackCache is only locked while executing the following line.
-    TrackPointer pTrack = GlobalTrackCacheLocker().lookupTrackById(trackId);
-    if (pTrack) {
-        return pTrack;
-    }
-
-    constexpr ColumnPopulator columns[] = {
+namespace {
+// The columns of a library row and how each one is applied to a Track object. Shared by
+// getTrackById() (fresh object) and refreshTrackFromDb() (TrackStar: re-read a cached one).
+constexpr ColumnPopulator kTrackColumns[] = {
             // Location must be first and is populated manually!
             {"track_locations.location", nullptr},
             {"artist", setTrackArtist},
@@ -1442,8 +1434,79 @@ TrackPointer TrackDAO::getTrackById(TrackId trackId) const {
             {"coverart_color", nullptr},
             {"coverart_digest", nullptr},
             {"coverart_hash", nullptr},
-    };
-    constexpr int columnsCount = static_cast<int>(std::size(columns));
+};
+constexpr int kTrackColumnsCount = static_cast<int>(std::size(kTrackColumns));
+}  // namespace
+
+bool TrackDAO::refreshTrackFromDb(const TrackPointer& pTrack) const {
+    // TrackStar (library handoff, trackstar/bridge.cpp): TrackStar DJ Ready wrote this track's
+    // row from outside while the Mixer still holds the Track object. Re-read every column and
+    // the cues into the live object, like getTrackById() does for a fresh one; the setters
+    // notify the engine and the widgets. Afterwards the in-memory copy is clean and identical
+    // to the database, so a later save can no longer overwrite Ready's changes.
+    VERIFY_OR_DEBUG_ASSERT(pTrack) {
+        return false;
+    }
+    const TrackId trackId = pTrack->getId();
+    if (!trackId.isValid()) {
+        return false;
+    }
+    QString columnsStr;
+    for (int i = 0; i < kTrackColumnsCount; ++i) {
+        if (i > 0) {
+            columnsStr.append(QChar(','));
+        }
+        columnsStr.append(kTrackColumns[i].name);
+    }
+    QSqlQuery query(m_database);
+    query.prepare(QString(
+            "SELECT %1 FROM Library "
+            "INNER JOIN track_locations ON library.location = track_locations.id "
+            "WHERE library.id = %2")
+                          .arg(columnsStr, trackId.toString()));
+    if (!query.exec()) {
+        LOG_FAILED_QUERY(query) << "refreshTrackFromDb" << trackId;
+        return false;
+    }
+    if (!query.next()) {
+        return false;
+    }
+    const QSqlRecord record = query.record();
+    const int recordCount = math_min(record.count(), kTrackColumnsCount);
+    // A locked grid refuses new beats (Track::trySetBeats): unlock first, apply the lock
+    // column last.
+    pTrack->setBpmLocked(false);
+    int lockColumn = -1;
+    for (int i = 0; i < recordCount; ++i) {
+        if (qstrcmp(kTrackColumns[i].name, "bpm_lock") == 0) {
+            lockColumn = i;
+            continue;
+        }
+        if (kTrackColumns[i].populator) {
+            (*kTrackColumns[i].populator)(record, i, pTrack.get());
+        }
+    }
+    if (lockColumn >= 0 && kTrackColumns[lockColumn].populator) {
+        (*kTrackColumns[lockColumn].populator)(record, lockColumn, pTrack.get());
+    }
+    pTrack->setCuePoints(m_cueDao.getCuesForTrack(trackId));
+    pTrack->markClean();
+    return true;
+}
+
+TrackPointer TrackDAO::getTrackById(TrackId trackId) const {
+    if (!trackId.isValid()) {
+        return nullptr;
+    }
+
+    // The GlobalTrackCache is only locked while executing the following line.
+    TrackPointer pTrack = GlobalTrackCacheLocker().lookupTrackById(trackId);
+    if (pTrack) {
+        return pTrack;
+    }
+
+    const auto& columns = kTrackColumns;
+    constexpr int columnsCount = kTrackColumnsCount;
 
     // Accessing the database is a time consuming operation that should not
     // be executed with a lock on the GlobalTrackCache. The GlobalTrackCache

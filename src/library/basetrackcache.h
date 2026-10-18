@@ -75,6 +75,10 @@ class BaseTrackCache : public QObject {
     virtual bool isCached(TrackId trackId) const;
     virtual void ensureCached(TrackId trackId);
 
+    // TrackStar: the bridge drops the most recently used (dirty) track so that an ejected
+    // track can leave the GlobalTrackCache (and be saved) before Ready writes its row.
+    void resetRecentTrack() const;
+
   signals:
     void tracksChanged(const QSet<TrackId>& trackIds);
 
@@ -90,7 +94,6 @@ class BaseTrackCache : public QObject {
     const TrackPointer& getCachedTrack(TrackId trackId) const;
     void replaceRecentTrack(TrackPointer pTrack) const;
     void replaceRecentTrack(TrackId trackId, TrackPointer pTrack) const;
-    void resetRecentTrack() const;
 
     bool updateIndexWithQuery(const QString& query);
     void updateTrackInIndex(TrackId trackId);

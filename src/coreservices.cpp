@@ -784,7 +784,7 @@ void CoreServices::initialize(QApplication* pApp) {
 
     // TrackStar DJ suite: local bridge (127.0.0.1:7912) for the Bot — controls, load by id, events.
     m_pTrackStarBridge = std::make_unique<TrackStarBridge>(
-            m_pPlayerManager.get(), m_pTrackCollectionManager.get(), pConfig);
+            m_pPlayerManager.get(), m_pTrackCollectionManager.get(), m_pLibrary.get(), pConfig);
     // The Bot lives in the Mixer: start its windowless helper now, and give its RobotDJ MIDI port a
     // moment to appear, because the controllers are scanned right after this (no MIDI hotplug).
     trackstar::ensureBotService(pConfig, 4000);
