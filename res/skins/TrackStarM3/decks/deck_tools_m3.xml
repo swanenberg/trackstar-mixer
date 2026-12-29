@@ -1,0 +1,80 @@
+<!--
+  TrackStarM3: optionele rij deck-gereedschap (keylock · quantize · slip · repeat · eject · sterren),
+  ⋮-menu "Deck tools" = [TrackStar],show_deck_tools (standaard uit, zodat de gewone look gelijk blijft).
+  Gegenereerd door mixer/make_m3_skin.py.
+Variables:
+  group, chanNum
+-->
+<Template>
+  <WidgetGroup>
+    <Layout>vertical</Layout>
+    <SizePolicy>me,min</SizePolicy>
+    <Children>
+      <WidgetGroup>
+        <ObjectName>DeckToolsRow</ObjectName>
+        <Layout>horizontal</Layout>
+        <SizePolicy>me,min</SizePolicy>
+        <Children>
+          <WidgetGroup><Size>1me,1min</Size></WidgetGroup>
+          <Template src="skin:/controls/button_2state.xml">
+            <SetVariable name="ObjectName">DeckButton</SetVariable>
+            <SetVariable name="TooltipId">keylock</SetVariable>
+            <SetVariable name="Size">28f,22f</SetVariable>
+            <SetVariable name="state_0_icon">keylock_off.svg</SetVariable>
+            <SetVariable name="state_1_icon">keylock_on.svg</SetVariable>
+            <SetVariable name="ConfigKey"><Variable name="group"/>,keylock</SetVariable>
+          </Template>
+          <WidgetGroup><Size>4f,1min</Size></WidgetGroup>
+          <Template src="skin:/controls/button_2state.xml">
+            <SetVariable name="ObjectName">DeckButton</SetVariable>
+            <SetVariable name="TooltipId">quantize</SetVariable>
+            <SetVariable name="Size">28f,22f</SetVariable>
+            <SetVariable name="state_0_icon">quantize_off.svg</SetVariable>
+            <SetVariable name="state_1_icon">quantize_on.svg</SetVariable>
+            <SetVariable name="ConfigKey"><Variable name="group"/>,quantize</SetVariable>
+          </Template>
+          <WidgetGroup><Size>4f,1min</Size></WidgetGroup>
+          <Template src="skin:/controls/button_2state.xml">
+            <SetVariable name="ObjectName">DeckButton</SetVariable>
+            <SetVariable name="TooltipId">slip_mode</SetVariable>
+            <SetVariable name="Size">28f,22f</SetVariable>
+            <SetVariable name="state_0_icon">slipmode_off.svg</SetVariable>
+            <SetVariable name="state_1_icon">slipmode_on.svg</SetVariable>
+            <SetVariable name="ConfigKey"><Variable name="group"/>,slip_enabled</SetVariable>
+          </Template>
+          <WidgetGroup><Size>4f,1min</Size></WidgetGroup>
+          <Template src="skin:/controls/button_2state.xml">
+            <SetVariable name="ObjectName">DeckButton</SetVariable>
+            <SetVariable name="TooltipId">repeat</SetVariable>
+            <SetVariable name="Size">28f,22f</SetVariable>
+            <SetVariable name="state_0_icon">repeat_off.svg</SetVariable>
+            <SetVariable name="state_1_icon">repeat_on.svg</SetVariable>
+            <SetVariable name="ConfigKey"><Variable name="group"/>,repeat</SetVariable>
+          </Template>
+          <WidgetGroup><Size>4f,1min</Size></WidgetGroup>
+          <Template src="skin:/controls/button_1state.xml">
+            <SetVariable name="ObjectName">DeckButton</SetVariable>
+            <SetVariable name="TooltipId">eject</SetVariable>
+            <SetVariable name="Size">28f,22f</SetVariable>
+            <SetVariable name="state_0_pressed">eject_pressed.svg</SetVariable>
+            <SetVariable name="state_0_unpressed">eject.svg</SetVariable>
+            <SetVariable name="ConfigKey"><Variable name="group"/>,eject</SetVariable>
+          </Template>
+          <WidgetGroup><Size>10f,1min</Size></WidgetGroup>
+          <StarRating>
+            <ObjectName>DeckStars</ObjectName>
+            <Size>83f,22f</Size>
+            <TooltipId>starrating</TooltipId>
+            <Channel><Variable name="chanNum"/></Channel>
+          </StarRating>
+          <WidgetGroup><Size>1me,1min</Size></WidgetGroup>
+        </Children>
+      </WidgetGroup>
+      <WidgetGroup><Size>1min,14f</Size></WidgetGroup>
+    </Children>
+    <Connection>
+      <ConfigKey persist="true">[TrackStar],show_deck_tools</ConfigKey>
+      <BindProperty>visible</BindProperty>
+    </Connection>
+  </WidgetGroup>
+</Template>

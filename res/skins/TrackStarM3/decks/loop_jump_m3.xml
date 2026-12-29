@@ -1,0 +1,32 @@
+<!--
+  TrackStarM3: optionele loop- en beatjump-rij (Tango loop_controls + jump_controls),
+  ⋮-menu "Loop & beatjump buttons" = [TrackStar],show_loop_controls (standaard uit).
+  Gegenereerd door mixer/make_m3_skin.py.
+Variables:
+  group
+-->
+<Template>
+  <WidgetGroup>
+    <Layout>vertical</Layout>
+    <SizePolicy>me,min</SizePolicy>
+    <Children>
+      <WidgetGroup>
+        <ObjectName>LoopJumpRow</ObjectName>
+        <Layout>horizontal</Layout>
+        <SizePolicy>me,min</SizePolicy>
+        <Children>
+          <WidgetGroup><Size>1me,1min</Size></WidgetGroup>
+          <Template src="skin:/decks/loop_controls.xml"/>
+          <WidgetGroup><Size>8f,1min</Size></WidgetGroup>
+          <Template src="skin:/decks/jump_controls.xml"/>
+          <WidgetGroup><Size>1me,1min</Size></WidgetGroup>
+        </Children>
+      </WidgetGroup>
+      <WidgetGroup><Size>1min,14f</Size></WidgetGroup>
+    </Children>
+    <Connection>
+      <ConfigKey persist="true">[TrackStar],show_loop_controls</ConfigKey>
+      <BindProperty>visible</BindProperty>
+    </Connection>
+  </WidgetGroup>
+</Template>

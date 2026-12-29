@@ -184,6 +184,10 @@ Variables:
       <Template src="skin:/decks/hotcues_deck_column.xml"/>
       <WidgetGroup><Size>1min,14f</Size></WidgetGroup>
 
+      <!-- 5b/5c. optioneel (⋮-menu, standaard uit): deck tools · loop & beatjump -->
+      <Template src="skin:/decks/deck_tools_m3.xml"/>
+      <Template src="skin:/decks/loop_jump_m3.xml"/>
+
       <WidgetGroup><Size>1min,1me</Size></WidgetGroup>
 
       <!-- 6. stems, onderaan het deck (Brecht 07-10) -->

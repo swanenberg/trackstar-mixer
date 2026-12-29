@@ -36,6 +36,10 @@
         ###############################################################
   -->
     <attributes>
+      <attribute config_key="[TrackStar],lib_nav">0</attribute>
+      <attribute config_key="[TrackStar],lib_press">0</attribute>
+      <attribute config_key="[TrackStar],lib_load1">0</attribute>
+      <attribute config_key="[TrackStar],lib_load2">0</attribute>
       <!-- Set skin defaults. -->
       <attribute config_key="[Waveform],overview_stereo_mode">0</attribute>
       <attribute config_key="[App],num_decks">4</attribute>
@@ -103,6 +107,11 @@
       <attribute persist="false" config_key="[EffectRack1_EffectUnit1],group_[BusRight]_enable">0</attribute>
       <attribute persist="false" config_key="[EffectRack1_EffectUnit1],group_[BusTalkover]_enable">0</attribute>
       <attribute persist="false" config_key="[EffectRack1_EffectUnit2],group_[MasterOutput]_enable">1</attribute>
+      <!--Master unit ("Master Air"): only the peak limiter (slot 3) is on at start, as a safety net. The
+          shelf and the widening (slots 1, 2) stay off: the files are mastered already (25-11-2026).-->
+      <attribute persist="false" config_key="[EffectRack1_EffectUnit2_Effect1],enabled">0</attribute>
+      <attribute persist="false" config_key="[EffectRack1_EffectUnit2_Effect2],enabled">0</attribute>
+      <attribute persist="false" config_key="[EffectRack1_EffectUnit2_Effect3],enabled">1</attribute>
       <attribute persist="false" config_key="[EffectRack1_EffectUnit2],group_[BusLeft]_enable">0</attribute>
       <attribute persist="false" config_key="[EffectRack1_EffectUnit2],group_[BusCenter]_enable">0</attribute>
       <attribute persist="false" config_key="[EffectRack1_EffectUnit2],group_[BusRight]_enable">0</attribute>
