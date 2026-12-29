@@ -4,6 +4,7 @@
 #include "effects/backends/effectmanifest.h"
 #include "effects/defs.h"
 #include "engine/effects/engineeffectparameter.h"
+#include "trackstar/tuning.h"
 #include "util/math.h"
 
 namespace {
@@ -43,6 +44,12 @@ double knobValueToBesselRatio(double value, bool kill) {
         return 0.0;
     }
     return math_min(value / kBesselStartRatio, 1.0);
+}
+
+/// Creates the [TrackStar] knob (main thread) and returns a proxy for the engine
+PollingControlProxy tuningProxy(const QString& key, double defaultValue) {
+    trackstar::tuning(key, defaultValue);
+    return PollingControlProxy(ConfigKey(QStringLiteral("[TrackStar]"), key));
 }
 
 } // anonymous namespace
@@ -90,6 +97,9 @@ BiquadFullKillEQEffectGroupState::BiquadFullKillEQEffectGroupState(
           m_oldHigh(1.0),
           m_loFreqCorner(0),
           m_highFreqCorner(0),
+          m_lowCenter(0),
+          m_midCenter(0),
+          m_highCenter(0),
           m_rampHoldOff(LVMixEQEffectGroupStateConstants::kRampDone),
           m_groupDelay(0),
           m_oldSampleRate(kStartupSamplerate) {
@@ -118,17 +128,21 @@ BiquadFullKillEQEffectGroupState::BiquadFullKillEQEffectGroupState(
             mixxx::audio::SampleRate(
                     static_cast<mixxx::audio::SampleRate::value_t>(kStartupSamplerate)),
             LVMixEQEffectGroupStateConstants::kStartupLoFreq,
-            LVMixEQEffectGroupStateConstants::kStartupHiFreq);
+            LVMixEQEffectGroupStateConstants::kStartupHiFreq,
+            getCenterFrequency(kMinimumFrequency,
+                    LVMixEQEffectGroupStateConstants::kStartupLoFreq),
+            kStartupMidFreq,
+            getCenterFrequency(LVMixEQEffectGroupStateConstants::kStartupHiFreq,
+                    kMaximumFrequency));
 }
 
 void BiquadFullKillEQEffectGroupState::setFilters(
         mixxx::audio::SampleRate sampleRate,
         double lowFreqCorner,
-        double highFreqCorner) {
-    double lowCenter = getCenterFrequency(kMinimumFrequency, lowFreqCorner);
-    double midCenter = getCenterFrequency(lowFreqCorner, highFreqCorner);
-    double highCenter = getCenterFrequency(highFreqCorner, kMaximumFrequency);
-
+        double highFreqCorner,
+        double lowCenter,
+        double midCenter,
+        double highCenter) {
     m_lowBoost->setFrequencyCorners(
             sampleRate, lowCenter, kQBoost, m_oldLowBoost);
     m_midBoost->setFrequencyCorners(
@@ -147,7 +161,14 @@ void BiquadFullKillEQEffectGroupState::setFilters(
 
 BiquadFullKillEQEffect::BiquadFullKillEQEffect()
         : m_pLoFreqCorner(kMixerProfile, kLowEqFrequency),
-          m_pHiFreqCorner(kMixerProfile, kHighEqFrequency) {
+          m_pHiFreqCorner(kMixerProfile, kHighEqFrequency),
+          m_lowHz(tuningProxy(QStringLiteral("eq_low_hz"), 0.0)),
+          m_midHz(tuningProxy(QStringLiteral("eq_mid_hz"), 2000.0)),
+          m_highHz(tuningProxy(QStringLiteral("eq_high_hz"), 6000.0)) {
+    // TrackStar: upstream puts the mid knob at 790 Hz (between the corners),
+    // which takes the warmth out of a track but leaves the harshness in. The
+    // high shelf (3.7 kHz upstream) moves up along with it, so that the two
+    // knobs do not work on the same range.
 }
 
 void BiquadFullKillEQEffect::loadEngineEffectParameters(
@@ -172,15 +193,41 @@ void BiquadFullKillEQEffect::processChannel(
         const GroupFeatureState& groupFeatures) {
     Q_UNUSED(groupFeatures);
 
+    const double lowHz = m_lowHz.get();
+    const double midHz = m_midHz.get();
+    const double highHz = m_highHz.get();
+    const double loCorner = m_pLoFreqCorner.get();
+    const double hiCorner = m_pHiFreqCorner.get();
+    // The shelves that cut sit at twice (low) and half (high) the centre
+    // frequency, the bells that boost at the centre itself.
+    const double lowCenter = lowHz > 0
+            ? math_clamp(lowHz, 30.0, 500.0) / 2
+            : getCenterFrequency(kMinimumFrequency, loCorner);
+    const double midCenter = midHz > 0
+            ? math_clamp(midHz, 200.0, 8000.0)
+            : getCenterFrequency(loCorner, hiCorner);
+    const double highCenter = highHz > 0
+            ? math_clamp(highHz, 1000.0, 9000.0) * 2
+            : getCenterFrequency(hiCorner, kMaximumFrequency);
+
     if (pState->m_oldSampleRate != engineParameters.sampleRate() ||
-            (pState->m_loFreqCorner != m_pLoFreqCorner.get()) ||
-            (pState->m_highFreqCorner != m_pHiFreqCorner.get())) {
-        pState->m_loFreqCorner = m_pLoFreqCorner.get();
-        pState->m_highFreqCorner = m_pHiFreqCorner.get();
+            pState->m_lowCenter != lowCenter ||
+            pState->m_midCenter != midCenter ||
+            pState->m_highCenter != highCenter ||
+            pState->m_loFreqCorner != loCorner ||
+            pState->m_highFreqCorner != hiCorner) {
+        pState->m_loFreqCorner = loCorner;
+        pState->m_highFreqCorner = hiCorner;
+        pState->m_lowCenter = lowCenter;
+        pState->m_midCenter = midCenter;
+        pState->m_highCenter = highCenter;
         pState->m_oldSampleRate = engineParameters.sampleRate();
         pState->setFilters(engineParameters.sampleRate(),
-                pState->m_loFreqCorner,
-                pState->m_highFreqCorner);
+                loCorner,
+                hiCorner,
+                lowCenter,
+                midCenter,
+                highCenter);
     }
 
     // Ramp to dry, when disabling, this will ramp from dry when enabling as well
@@ -262,8 +309,6 @@ void BiquadFullKillEQEffect::processChannel(
 
     if (bqGainLow > 0.0 || pState->m_oldLowBoost > 0.0) {
         if (bqGainLow != pState->m_oldLowBoost) {
-            double lowCenter = getCenterFrequency(
-                    kMinimumFrequency, pState->m_loFreqCorner);
             pState->m_lowBoost->setFrequencyCorners(
                     engineParameters.sampleRate(), lowCenter, kQBoost, bqGainLow);
             pState->m_oldLowBoost = bqGainLow;
@@ -282,8 +327,6 @@ void BiquadFullKillEQEffect::processChannel(
 
     if (bqGainLow < 0.0 || pState->m_oldLowKill < 0.0) {
         if (bqGainLow != pState->m_oldLowKill) {
-            double lowCenter = getCenterFrequency(
-                    kMinimumFrequency, pState->m_loFreqCorner);
             pState->m_lowKill->setFrequencyCorners(
                     engineParameters.sampleRate(), lowCenter * 2, kQLowKillShelve, bqGainLow);
             pState->m_oldLowKill = bqGainLow;
@@ -302,8 +345,6 @@ void BiquadFullKillEQEffect::processChannel(
 
     if (bqGainMid > 0.0 || pState->m_oldMidBoost > 0.0) {
         if (bqGainMid != pState->m_oldMidBoost) {
-            double midCenter = getCenterFrequency(
-                    pState->m_loFreqCorner, pState->m_highFreqCorner);
             pState->m_midBoost->setFrequencyCorners(
                     engineParameters.sampleRate(), midCenter, kQBoost, bqGainMid);
             pState->m_oldMidBoost = bqGainMid;
@@ -322,8 +363,6 @@ void BiquadFullKillEQEffect::processChannel(
 
     if (bqGainMid < 0.0 || pState->m_oldMidKill < 0.0) {
         if (bqGainMid != pState->m_oldMidKill) {
-            double midCenter = getCenterFrequency(
-                    pState->m_loFreqCorner, pState->m_highFreqCorner);
             pState->m_midKill->setFrequencyCorners(
                     engineParameters.sampleRate(), midCenter, kQKill, bqGainMid);
             pState->m_oldMidKill = bqGainMid;
@@ -342,8 +381,6 @@ void BiquadFullKillEQEffect::processChannel(
 
     if (bqGainHigh > 0.0 || pState->m_oldHighBoost > 0.0) {
         if (bqGainHigh != pState->m_oldHighBoost) {
-            double highCenter = getCenterFrequency(
-                    pState->m_highFreqCorner, kMaximumFrequency);
             pState->m_highBoost->setFrequencyCorners(
                     engineParameters.sampleRate(), highCenter, kQBoost, bqGainHigh);
             pState->m_oldHighBoost = bqGainHigh;
@@ -362,8 +399,6 @@ void BiquadFullKillEQEffect::processChannel(
 
     if (bqGainHigh < 0.0 || pState->m_oldHighKill < 0.0) {
         if (bqGainHigh != pState->m_oldHighKill) {
-            double highCenter = getCenterFrequency(
-                    pState->m_highFreqCorner, kMaximumFrequency);
             pState->m_highKill->setFrequencyCorners(
                     engineParameters.sampleRate(), highCenter / 2, kQHighKillShelve, bqGainHigh);
             pState->m_oldHighKill = bqGainHigh;

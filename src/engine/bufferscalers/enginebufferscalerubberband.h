@@ -33,6 +33,13 @@ class EngineBufferScaleRubberBand final : public EngineBufferScale {
     // Enable short window if available (only for R3)
     void useOptionWindowShort(bool enable);
 
+    /// TrackStar: let one stem (the drums) follow `pitchRatio` instead of the
+    /// pitch ratio of the next setScaleParameters() call. -1 = no such stem.
+    void setStemPitch(int stem, double pitchRatio) {
+        m_pitchStem = stem;
+        m_dStemPitchRatio = pitchRatio;
+    }
+
     void setScaleParameters(double base_rate,
                             double* pTempoRatio,
                             double* pPitchRatio) override;
@@ -86,6 +93,11 @@ class EngineBufferScaleRubberBand final : public EngineBufferScale {
     /// retrieve samples in `retrieveAndDeinterleave()`. See the `reset()`
     /// function for an explanation.
     SINT m_remainingPaddingInOutput = 0;
+
+    int m_pitchStem = -1;
+    double m_dStemPitchRatio = 1.0;
+    /// No track audio went through the stretchers since the last reset()
+    bool m_freshlyReset = false;
 
     bool m_useEngineFiner;
     bool m_useOptionWindowShort;

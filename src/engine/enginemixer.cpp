@@ -24,6 +24,7 @@
 #include "moc_enginemixer.cpp"
 #include "preferences/configobject.h"
 #include "preferences/usersettings.h"
+#include "trackstar/tuning.h"
 #include "util/defs.h"
 #include "util/parented_ptr.h"
 #include "util/sample.h"
@@ -192,6 +193,15 @@ EngineMixer::EngineMixer(UserSettingsPointer pConfig,
     m_pHeadSplitEnabled->setButtonMode(mixxx::control::ButtonMode::Toggle);
     m_pHeadSplitEnabled->set(0.0);
 
+    // TrackStar: created here, on the main thread; read in the engine thread
+    const QString kTrackStar = QStringLiteral("[TrackStar]");
+    trackstar::tuning(QStringLiteral("main_limiter"), 1.0);
+    trackstar::tuning(QStringLiteral("main_limiter_ceiling"), -0.5);
+    m_finalLimiterOn = PollingControlProxy(
+            ConfigKey(kTrackStar, QStringLiteral("main_limiter")));
+    m_finalLimiterCeiling = PollingControlProxy(
+            ConfigKey(kTrackStar, QStringLiteral("main_limiter_ceiling")));
+
     // zero out otherwise uninitialized buffers
     m_head.clear();
     m_main.clear();
@@ -229,6 +239,19 @@ std::span<const CSAMPLE> EngineMixer::getHeadphoneBuffer() const {
 
 std::span<const CSAMPLE> EngineMixer::getSidechainBuffer() const {
     return m_sidechainMix.span();
+}
+
+void EngineMixer::limitMain(std::size_t bufferSize) {
+    const bool on = m_finalLimiterOn.toBool();
+    if (on) {
+        if (!m_finalLimiterWasOn) {
+            m_finalLimiter.reset(); // no stale audio in the delay line
+        }
+        const double ceilingDb = math_clamp(m_finalLimiterCeiling.get(), -12.0, 0.0);
+        m_finalLimiter.process(
+                m_main.data(), bufferSize, m_sampleRate.toDouble(), db2ratio(ceilingDb));
+    }
+    m_finalLimiterWasOn = on;
 }
 
 void EngineMixer::processChannels(std::size_t bufferSize) {
@@ -593,6 +616,7 @@ void EngineMixer::process(const std::size_t bufferSize) {
             CSAMPLE_GAIN mainGain = static_cast<CSAMPLE_GAIN>(m_pMainGain->get());
             SampleUtil::applyRampingGain(m_main.data(), m_mainGainOld, mainGain, bufferSize);
             m_mainGainOld = mainGain;
+            limitMain(bufferSize);
 
             // Record/broadcast signal is the same as the main output
             if (sidechainMixRequired()) {
@@ -643,6 +667,7 @@ void EngineMixer::process(const std::size_t bufferSize) {
                     mainGain,
                     bufferSize);
             m_mainGainOld = mainGain;
+            limitMain(bufferSize);
 
             // Record/broadcast signal is the same as the main output
             if (sidechainMixRequired()) {
@@ -691,6 +716,7 @@ void EngineMixer::process(const std::size_t bufferSize) {
                     mainGain,
                     bufferSize);
             m_mainGainOld = mainGain;
+            limitMain(bufferSize);
             if (sidechainMixRequired()) {
                 m_sidechainMix.copy(m_main, bufferSize);
 

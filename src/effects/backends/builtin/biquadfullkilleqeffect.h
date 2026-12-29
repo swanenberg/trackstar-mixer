@@ -18,7 +18,10 @@ class BiquadFullKillEQEffectGroupState : public EffectState {
     void setFilters(
             mixxx::audio::SampleRate sampleRate,
             double lowFreqCorner,
-            double highFreqCorner);
+            double highFreqCorner,
+            double lowCenter,
+            double midCenter,
+            double highCenter);
 
     std::unique_ptr<EngineFilterBiquad1Peaking> m_lowBoost;
     std::unique_ptr<EngineFilterBiquad1Peaking> m_midBoost;
@@ -45,6 +48,9 @@ class BiquadFullKillEQEffectGroupState : public EffectState {
 
     double m_loFreqCorner;
     double m_highFreqCorner;
+    double m_lowCenter;
+    double m_midCenter;
+    double m_highCenter;
 
     SINT m_rampHoldOff;
     SINT m_groupDelay;
@@ -93,4 +99,9 @@ class BiquadFullKillEQEffect : public EffectProcessorImpl<BiquadFullKillEQEffect
 
     PollingControlProxy m_pLoFreqCorner;
     PollingControlProxy m_pHiFreqCorner;
+    /// TrackStar: where the knobs work, in Hz (shelf, bell, shelf). 0 = derived
+    /// from the corners, as upstream: 100, 790 and 3712 Hz.
+    PollingControlProxy m_lowHz;
+    PollingControlProxy m_midHz;
+    PollingControlProxy m_highHz;
 };

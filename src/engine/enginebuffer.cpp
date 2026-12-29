@@ -26,6 +26,7 @@
 #include "moc_enginebuffer.cpp"
 #include "preferences/usersettings.h"
 #include "track/track.h"
+#include "trackstar/tuning.h"
 #include "util/assert.h"
 #include "util/compatibility/qatomic.h"
 #include "util/defs.h"
@@ -196,6 +197,11 @@ EngineBuffer::EngineBuffer(const QString& group,
     QuantizeControl* pQuantize_control = new QuantizeControl(group, pConfig);
     addControl(pQuantize_control);
     m_quantize = PollingControlProxy(ConfigKey(group, "quantize"));
+
+    // TrackStar: drums have no key, so key changes leave them alone (0 = default)
+    trackstar::tuning(QStringLiteral("key_shift_drums"), 0.0);
+    m_keyShiftDrums = PollingControlProxy(
+            ConfigKey(QStringLiteral("[TrackStar]"), QStringLiteral("key_shift_drums")));
 
     // Create the Loop Controller
     m_pLoopingControl = new LoopingControl(group, pConfig);
@@ -587,6 +593,18 @@ void EngineBuffer::slotTrackLoaded(TrackPointer pTrack,
     m_slipPos = mixxx::audio::kStartFramePos;
     m_dSlipRate = 0;
     m_slipModeState = SlipModeState::Disabled;
+
+    int drumStem = -1;
+#ifdef __STEM__
+    const auto stems = pTrack->getStemInfo();
+    for (int i = 0; i < stems.size(); ++i) {
+        if (stems[i].getLabel().contains(QLatin1String("drum"), Qt::CaseInsensitive)) {
+            drumStem = i;
+            break;
+        }
+    }
+#endif
+    m_drumStem = drumStem;
 
     m_pReplayGain->set(pTrack->getReplayGain().getRatio());
 
@@ -1085,6 +1103,15 @@ void EngineBuffer::processTrackLocked(
         // main samplerate), the deck speed, the pitch shift, and whether
         // the deck speed should affect the pitch.
 
+#ifdef __RUBBERBAND__
+        // The drums keep the pitch set by the speed: everything except the
+        // key adjustment (key sync, pitch knob).
+        const bool keepDrums = m_drumStem >= 0 &&
+                m_channelCount > mixxx::audio::ChannelCount::stereo() &&
+                pitchTempoRatio.pitchTweakRatio > 0 && !m_keyShiftDrums.toBool();
+        m_pScaleRB->setStemPitch(keepDrums ? m_drumStem.load() : -1,
+                pitchRatio / pitchTempoRatio.pitchTweakRatio);
+#endif
         m_pScale->setScaleParameters(baseSampleRate,
                 &speed,
                 &pitchRatio);

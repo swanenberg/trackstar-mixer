@@ -6,10 +6,16 @@
 #include <QString>
 #include <QTest>
 #include <QtDebug>
+#include <array>
+#include <cmath>
+#include <vector>
 
 #include "control/controlobject.h"
 #include "engine/controls/ratecontrol.h"
 #include "engine/defs_keylock.h"
+#ifdef __RUBBERBAND__
+#include "engine/bufferscalers/rubberbandwrapper.h"
+#endif
 #include "mixer/basetrackplayer.h"
 #include "preferences/usersettings.h"
 #include "test/mixxxtest.h"
@@ -87,6 +93,113 @@ TEST_F(EngineBufferTest, SyncKeyShiftsAtMostOneSemitone) {
     EXPECT_NEAR(0.0, syncWith(kC, kG), 1e-9); // fits already; also undoes the old shift
     EXPECT_NEAR(0.0, syncWith(kC, kD), 1e-9); // would need two semitones
 }
+
+#ifdef __RUBBERBAND__
+namespace {
+/// Runs 8 channels with identical input through the wrapper; the drums (stem 0)
+/// keep their pitch, the others are shifted. Returns the left channel per stem.
+std::array<std::vector<float>, 4> stretchStems(
+        const std::vector<float>& input, double tempo, double pitch, double pitchAfterHalf) {
+    constexpr int kChannels = 8;
+    constexpr size_t kBuffer = 16384;
+    using RubberBand::RubberBandStretcher;
+    RubberBandWrapper wrapper;
+    wrapper.setup(mixxx::audio::SampleRate(44100),
+            mixxx::audio::ChannelCount(kChannels),
+            RubberBandStretcher::OptionProcessRealTime |
+                    RubberBandStretcher::OptionEngineFiner |
+                    RubberBandStretcher::OptionChannelsTogether |
+                    RubberBandStretcher::OptionPitchHighConsistency);
+    wrapper.setTimeRatio(1.0 / tempo);
+    wrapper.setPitchScale(pitch, 0, 1.0);
+    wrapper.reset();
+
+    std::vector<std::vector<float>> buffers(kChannels, std::vector<float>(kBuffer, 0.0f));
+    std::vector<float*> pointers;
+    for (auto& buffer : buffers) {
+        pointers.push_back(buffer.data());
+    }
+    wrapper.process(pointers.data(), wrapper.getPreferredStartPad(), false);
+    size_t drop = wrapper.getStartDelay();
+
+    std::array<std::vector<float>, 4> output;
+    const size_t wanted = static_cast<size_t>(input.size() / tempo) - 8192;
+    size_t readPos = 0;
+    while (output[0].size() < wanted) {
+        if (pitchAfterHalf != pitch && output[0].size() > wanted / 2) {
+            wrapper.setPitchScale(pitchAfterHalf, 0, 1.0);
+        }
+        const size_t received = wrapper.retrieve(pointers.data(), 256, kBuffer);
+        const size_t skip = std::min(drop, received);
+        drop -= skip;
+        for (int stem = 0; stem < 4; ++stem) {
+            output[stem].insert(output[stem].end(),
+                    pointers[stem * 2] + skip,
+                    pointers[stem * 2] + received);
+        }
+        const size_t required = wrapper.getSamplesRequired();
+        if (required > 0) {
+            for (auto& buffer : buffers) {
+                for (size_t i = 0; i < required; ++i) {
+                    buffer[i] = readPos + i < input.size() ? input[readPos + i] : 0.0f;
+                }
+            }
+            readPos += required;
+            wrapper.process(pointers.data(), required, false);
+        }
+    }
+    return output;
+}
+} // namespace
+
+TEST_F(EngineBufferTest, KeyShiftKeepsDrumsAndStaysAligned) {
+    constexpr double kSampleRate = 44100;
+    std::vector<float> clicks(static_cast<size_t>(kSampleRate) * 6, 0.0f);
+    std::vector<float> tone(clicks.size());
+    for (size_t i = 0; i < clicks.size(); ++i) {
+        clicks[i] = i % 22050 == 11025 ? 0.8f : 0.0f;
+        tone[i] = static_cast<float>(0.4 * std::sin(2 * M_PI * 330 * i / kSampleRate));
+    }
+    const auto clickPos = [&](const std::vector<float>& out, double tempo, int n) {
+        const int expected = static_cast<int>((11025 + n * 22050) / tempo);
+        double energy = 0;
+        double weighted = 0;
+        for (int i = expected - 1500; i < expected + 1500; ++i) {
+            energy += out[i] * out[i];
+            weighted += out[i] * out[i] * (i - expected);
+        }
+        return weighted / energy / kSampleRate * 1000; // ms
+    };
+    const auto frequency = [&](const std::vector<float>& out) {
+        int crossings = 0;
+        for (size_t i = 44100; i < 44100 * 4; ++i) {
+            crossings += out[i - 1] < 0 && out[i] >= 0;
+        }
+        return crossings / 3.0;
+    };
+    for (const double semitones : {-1.0, 1.0}) {
+        const double pitch = std::pow(2.0, semitones / 12);
+        for (const double tempo : {1.0, 1.03}) {
+            const auto out = stretchStems(clicks, tempo, pitch, pitch);
+            for (int n = 1; n < 8; ++n) {
+                for (int stem = 0; stem < 4; ++stem) {
+                    EXPECT_NEAR(clickPos(out[0], tempo, n), clickPos(out[stem], tempo, n), 0.8);
+                }
+            }
+        }
+        const auto out = stretchStems(tone, 1.0, pitch, pitch);
+        EXPECT_NEAR(330, frequency(out[0]), 0.5);
+        EXPECT_NEAR(330 * pitch, frequency(out[3]), 0.7);
+    }
+    // Changing the key while playing must not click: no jump beyond the slope of the tone
+    const auto out = stretchStems(tone, 1.0, 1.0, std::pow(2.0, -1.0 / 12));
+    float steepest = 0;
+    for (size_t i = 22050; i < out[3].size(); ++i) {
+        steepest = std::max(steepest, std::abs(out[3][i] - out[3][i - 1]));
+    }
+    EXPECT_LT(steepest, 0.4 * 2 * M_PI * 330 / kSampleRate * 1.15);
+}
+#endif
 
 TEST_F(EngineBufferTest, TrackLoadResetsPitch) {
     // When a new track is loaded, the pitch value should be reset.

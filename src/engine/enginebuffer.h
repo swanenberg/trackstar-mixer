@@ -4,6 +4,7 @@
 
 #include <QAtomicInt>
 #include <QMutex>
+#include <atomic>
 #include <initializer_list>
 
 #include "audio/frame.h"
@@ -431,6 +432,9 @@ class EngineBuffer : public EngineObject {
     ControlPushButton* m_pSlipButton;
 
     PollingControlProxy m_quantize;
+    // TrackStar: [TrackStar],key_shift_drums and the index of the drums stem (-1 = none)
+    PollingControlProxy m_keyShiftDrums{ControlFlag::AllowMissingOrInvalid};
+    std::atomic<int> m_drumStem{-1};
     ControlPotmeter* m_playposSlider;
     ControlProxy* m_pSampleRate;
     ControlProxy* m_pKeylockEngine;

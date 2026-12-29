@@ -20,6 +20,10 @@ class RubberBandWrapper {
     size_t getStartDelay() const;
     void process(const float* const* input, size_t samples, bool final);
     void setPitchScale(double scale);
+    /// TrackStar: like setPitchScale(), but the stereo stem `stem` gets its own
+    /// scale. Falls back to `scale` for all if the stems share an instance.
+    /// Returns true if the scale of any instance changed.
+    bool setPitchScale(double scale, int stem, double stemScale);
     void reset();
 
     // The following method are helper function and do not wrap any RubberBand calls
@@ -30,6 +34,12 @@ class RubberBandWrapper {
     bool isValid() const;
 
   private:
+    /// Instances with a different pitch scale have a different start delay. The
+    /// surplus over the shortest one is dropped before the first retrieved
+    /// sample, so all stems stay aligned.
+    void updateSurplusDelay();
+    mutable std::vector<size_t> m_surplusDelay;
+
     // copy constructor of RubberBand::RubberBandStretcher is implicitly deleted.
     std::vector<std::unique_ptr<RubberBandTask>> m_pInstances;
     // Number of channel used for each instance. This may vary whether the track

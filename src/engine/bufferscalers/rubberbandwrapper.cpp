@@ -1,5 +1,8 @@
 #include "engine/bufferscalers/rubberbandwrapper.h"
 
+#include <algorithm>
+#include <limits>
+
 #include "engine/bufferscalers/rubberbandworkerpool.h"
 #include "engine/engine.h"
 #include "util/assert.h"
@@ -92,13 +95,32 @@ size_t RubberBandWrapper::getSamplesRequired() const {
 }
 int RubberBandWrapper::available() const {
     int available = std::numeric_limits<int>::max();
-    for (const auto& stretcher : m_pInstances) {
-        available = qMin(available, stretcher->available());
+    for (size_t i = 0; i < m_pInstances.size(); ++i) {
+        const int surplus = i < m_surplusDelay.size() ? static_cast<int>(m_surplusDelay[i]) : 0;
+        available = qMin(available, qMax(0, m_pInstances[i]->available() - surplus));
     }
     return available == std::numeric_limits<int>::max() ? 0 : available;
 }
 size_t RubberBandWrapper::retrieve(
         float* const* output, size_t samples, SINT channelBufferSize) const {
+    // Drop the surplus start delay. This has to consume what is available even if
+    // it is not enough yet: an instance only asks for more input once it is empty.
+    if (m_pInstances.size() > 1) {
+        float* const* pScratch = output;
+        for (size_t i = 0; i < m_surplusDelay.size(); ++i) {
+            while (m_surplusDelay[i] > 0 && m_pInstances[i]->available() > 0) {
+                const size_t dropped = m_pInstances[i]->retrieve(pScratch,
+                        std::min({m_surplusDelay[i],
+                                static_cast<size_t>(m_pInstances[i]->available()),
+                                static_cast<size_t>(channelBufferSize)}));
+                if (dropped == 0) {
+                    break;
+                }
+                m_surplusDelay[i] -= dropped;
+            }
+            pScratch += m_channelPerWorker;
+        }
+    }
     // ensure we don't fetch more samples than we really have available.
     samples = std::min(static_cast<size_t>(available()), samples);
     VERIFY_OR_DEBUG_ASSERT(samples <= static_cast<size_t>(channelBufferSize)) {
@@ -167,7 +189,12 @@ size_t RubberBandWrapper::getStartDelay() const {
         return {};
     }
 #if RUBBERBANDV3
-    return m_pInstances[0]->getStartDelay();
+    // The shortest one; retrieve() drops the surplus of the others.
+    size_t delay = m_pInstances[0]->getStartDelay();
+    for (const auto& stretcher : m_pInstances) {
+        delay = std::min(delay, stretcher->getStartDelay());
+    }
+    return delay;
 #else
     // In newer Rubber Band versions `getLatency()` is a deprecated alias for
     // `getStartDelay()`, so they should behave the same. In the commit linked
@@ -203,9 +230,23 @@ void RubberBandWrapper::reset() {
     for (auto& stretcher : m_pInstances) {
         stretcher->reset();
     }
+    updateSurplusDelay();
+}
+void RubberBandWrapper::updateSurplusDelay() {
+    std::fill(m_surplusDelay.begin(), m_surplusDelay.end(), 0);
+#if RUBBERBANDV3
+    if (m_pInstances.size() < 2) {
+        return;
+    }
+    const size_t shortest = getStartDelay();
+    for (size_t i = 0; i < m_pInstances.size(); ++i) {
+        m_surplusDelay[i] = m_pInstances[i]->getStartDelay() - shortest;
+    }
+#endif
 }
 void RubberBandWrapper::clear() {
     m_pInstances.clear();
+    m_surplusDelay.clear();
 }
 void RubberBandWrapper::setup(mixxx::audio::SampleRate sampleRate,
         mixxx::audio::ChannelCount chCount,
@@ -234,11 +275,28 @@ void RubberBandWrapper::setup(mixxx::audio::SampleRate sampleRate,
                 std::make_unique<RubberBandTask>(
                         sampleRate, m_channelPerWorker, opt));
     }
+    // Allocated here, so that reset() does not allocate in the engine thread
+    m_surplusDelay.assign(m_pInstances.size(), 0);
 }
 void RubberBandWrapper::setPitchScale(double scale) {
     for (auto& stretcher : m_pInstances) {
         stretcher->setPitchScale(scale);
     }
+}
+bool RubberBandWrapper::setPitchScale(double scale, int stem, double stemScale) {
+    // Every stem needs its own instance(s): one per stereo pair, or one per channel
+    const bool separate = stem >= 0 && m_pInstances.size() > 1 &&
+            m_channelPerWorker <= mixxx::audio::ChannelCount::stereo();
+    bool changed = false;
+    for (size_t i = 0; i < m_pInstances.size(); ++i) {
+        const int instanceStem = static_cast<int>(i) * m_channelPerWorker / 2;
+        const double instanceScale = separate && instanceStem == stem ? stemScale : scale;
+        if (m_pInstances[i]->getPitchScale() != instanceScale) {
+            m_pInstances[i]->setPitchScale(instanceScale);
+            changed = true;
+        }
+    }
+    return changed;
 }
 
 bool RubberBandWrapper::isValid() const {

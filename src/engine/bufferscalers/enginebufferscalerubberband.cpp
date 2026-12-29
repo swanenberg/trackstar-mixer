@@ -60,7 +60,13 @@ void EngineBufferScaleRubberBand::setScaleParameters(double base_rate,
 
     if (pitchScale > 0) {
         //qDebug() << "EngineBufferScaleRubberBand setPitchScale" << *pitch << pitchScale;
-        m_rubberBand.setPitchScale(pitchScale);
+        const bool changed = m_rubberBand.setPitchScale(
+                pitchScale, m_pitchStem, fabs(base_rate * m_dStemPitchRatio));
+        if (changed && m_freshlyReset) {
+            // The start delays depend on the pitch; nothing is playing yet, so
+            // line up the stems again.
+            reset();
+        }
     }
 
     // RubberBand handles checking for whether the change in timeRatio is a
@@ -134,7 +140,11 @@ void EngineBufferScaleRubberBand::onSignalChanged() {
                 RubberBandStretcher::OptionEngineFiner |
                 // Process Channels Together. otherwise the result is not
                 // mono-compatible. See #11361
-                RubberBandStretcher::OptionChannelsTogether;
+                RubberBandStretcher::OptionChannelsTogether |
+                // TrackStar: the default (HighSpeed) switches its resampler on
+                // or off when the pitch changes while playing (key sync, key
+                // reset), which gives an audible click.
+                RubberBandStretcher::OptionPitchHighConsistency;
         if (m_useOptionWindowShort) {
             rubberbandOptions |= RubberBandStretcher::OptionWindowShort;
         }
@@ -239,6 +249,7 @@ void EngineBufferScaleRubberBand::deinterleaveAndProcess(
         return;
     }
     DEBUG_ASSERT(frames <= static_cast<SINT>(m_buffers[0].size()));
+    m_freshlyReset = false;
 
     switch (getOutputSignal().getChannelCount()) {
     case mixxx::audio::ChannelCount::stereo():
@@ -435,4 +446,5 @@ void EngineBufferScaleRubberBand::reset() {
     // silence should be dropped from the result when the `retrieve()` in
     // `retrieveAndDeinterleave()` first starts producing audio.
     m_remainingPaddingInOutput = static_cast<SINT>(getStartDelay());
+    m_freshlyReset = true;
 }

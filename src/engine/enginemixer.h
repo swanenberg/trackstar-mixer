@@ -10,6 +10,7 @@
 #include "audio/types.h"
 #include "control/controlobject.h"
 #include "control/controlpushbutton.h"
+#include "control/pollingcontrolproxy.h"
 #include "engine/channelhandle.h"
 #include "engine/channels/enginechannel.h"
 #include "engine/effects/groupfeaturestate.h"
@@ -18,6 +19,7 @@
 #include "recording/recordingmanager.h"
 #include "soundio/soundmanager.h"
 #include "soundio/soundmanagerutil.h"
+#include "trackstar/finallimiter.h"
 #include "util/parented_ptr.h"
 #include "util/samplebuffer.h"
 #include "util/types.h"
@@ -330,6 +332,13 @@ class EngineMixer : public QObject, public AudioSource {
     TalkoverGainCalculator m_talkoverGain;
     OrientationVolumeGainCalculator m_mainGain;
     CSAMPLE_GAIN m_mainGainOld;
+
+    /// TrackStar: peak limiter after the main gain (output and recording)
+    void limitMain(std::size_t bufferSize);
+    trackstar::FinalLimiter m_finalLimiter;
+    bool m_finalLimiterWasOn = false;
+    PollingControlProxy m_finalLimiterOn{ControlFlag::AllowMissingOrInvalid};
+    PollingControlProxy m_finalLimiterCeiling{ControlFlag::AllowMissingOrInvalid};
     CSAMPLE_GAIN m_boothGainOld;
     CSAMPLE_GAIN m_headphoneMainGainOld;
     CSAMPLE_GAIN m_headphoneGainOld;

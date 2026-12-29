@@ -1,8 +1,8 @@
 #include "trackstar/tuning.h"
 
 #include <QHash>
-#include <memory>
-#include <vector>
+#include <QPointer>
+#include <utility>
 
 #include "control/controlobject.h"
 #include "preferences/configobject.h"
@@ -12,30 +12,34 @@ namespace trackstar {
 namespace {
 const QString kGroup = QStringLiteral("[TrackStar]");
 
-// QHash needs copyable values, so ownership lives in a vector and the hash
-// holds raw pointers (both static: the knobs live as long as the process).
-QHash<QString, ControlObject*>& knobs() {
-    static QHash<QString, ControlObject*> s_knobs;
-    return s_knobs;
-}
-std::vector<std::unique_ptr<ControlObject>>& owner() {
-    static std::vector<std::unique_ptr<ControlObject>> s_owner;
-    return s_owner;
+// The knobs live as long as the process, but they can be deleted behind our back:
+// developer mode and the tests delete every "leaked" control on teardown. Hence
+// QPointer: it turns null then, and tuning() creates the knob again.
+struct Knobs {
+    ~Knobs() {
+        for (const auto& pKnob : std::as_const(map)) {
+            delete pKnob.data();
+        }
+    }
+    QHash<QString, QPointer<ControlObject>> map;
+};
+QHash<QString, QPointer<ControlObject>>& knobs() {
+    static Knobs s_knobs;
+    return s_knobs.map;
 }
 } // namespace
 
 double tuning(const QString& key, double defaultValue) {
     auto& map = knobs();
     auto it = map.find(key);
-    if (it == map.end()) {
+    if (it == map.end() || it.value().isNull()) {
         const ConfigKey ck(kGroup, key);
         if (ControlObject::exists(ck)) {
             // Created elsewhere (e.g. by the bridge): just read it.
             return ControlObject::get(ck);
         }
         // bIgnoreNops=true, bTrack=false, bPersist=true: value survives restarts via mixxx.cfg
-        owner().push_back(std::make_unique<ControlObject>(ck, true, false, true, defaultValue));
-        it = map.insert(key, owner().back().get());
+        it = map.insert(key, new ControlObject(ck, true, false, true, defaultValue));
     }
     return it.value()->get();
 }
