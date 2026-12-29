@@ -195,6 +195,9 @@ EngineMixer::EngineMixer(UserSettingsPointer pConfig,
 
     // TrackStar: created here, on the main thread; read in the engine thread
     const QString kTrackStar = QStringLiteral("[TrackStar]");
+    trackstar::tuning(QStringLiteral("main_lowcut_hz"), 50.0);
+    m_mainLowCutHz = PollingControlProxy(
+            ConfigKey(kTrackStar, QStringLiteral("main_lowcut_hz")));
     trackstar::tuning(QStringLiteral("main_limiter"), 1.0);
     trackstar::tuning(QStringLiteral("main_limiter_ceiling"), -0.5);
     m_finalLimiterOn = PollingControlProxy(
@@ -242,6 +245,9 @@ std::span<const CSAMPLE> EngineMixer::getSidechainBuffer() const {
 }
 
 void EngineMixer::limitMain(std::size_t bufferSize) {
+    // First the low cut, so that rumble does not make the limiter work
+    m_mainLowCut.process(
+            m_main.data(), bufferSize, m_sampleRate.toDouble(), m_mainLowCutHz.get());
     const bool on = m_finalLimiterOn.toBool();
     if (on) {
         if (!m_finalLimiterWasOn) {

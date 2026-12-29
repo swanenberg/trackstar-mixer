@@ -2987,6 +2987,7 @@ if(BUILD_TESTING)
     src/test/enginebuffertest.cpp
     src/test/enginefilterbiquadtest.cpp
     src/test/finallimiter_test.cpp
+    src/test/lowcut_test.cpp
     src/test/eqmidfrequency_test.cpp
     src/test/enginemixertest.cpp
     src/test/enginemicrophonetest.cpp

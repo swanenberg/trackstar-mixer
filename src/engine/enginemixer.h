@@ -20,6 +20,7 @@
 #include "soundio/soundmanager.h"
 #include "soundio/soundmanagerutil.h"
 #include "trackstar/finallimiter.h"
+#include "trackstar/lowcut.h"
 #include "util/parented_ptr.h"
 #include "util/samplebuffer.h"
 #include "util/types.h"
@@ -333,8 +334,10 @@ class EngineMixer : public QObject, public AudioSource {
     OrientationVolumeGainCalculator m_mainGain;
     CSAMPLE_GAIN m_mainGainOld;
 
-    /// TrackStar: peak limiter after the main gain (output and recording)
+    /// TrackStar: low cut and peak limiter after the main gain (output and recording)
     void limitMain(std::size_t bufferSize);
+    trackstar::LowCut m_mainLowCut;
+    PollingControlProxy m_mainLowCutHz{ControlFlag::AllowMissingOrInvalid};
     trackstar::FinalLimiter m_finalLimiter;
     bool m_finalLimiterWasOn = false;
     PollingControlProxy m_finalLimiterOn{ControlFlag::AllowMissingOrInvalid};

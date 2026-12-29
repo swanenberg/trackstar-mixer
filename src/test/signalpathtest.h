@@ -86,9 +86,13 @@ class BaseSignalPathTest : public MixxxTest, SoundSourceProviderRegistration {
                 m_pEffectsManager.get(),
                 m_pChannelHandleFactory,
                 false);
-        // TrackStar: its 2 ms delay would shift the golden reference buffers
+        // TrackStar: the limiter's 2 ms delay and the low cut would change the
+        // golden reference buffers
         ControlObject::set(ConfigKey(QStringLiteral("[TrackStar]"),
                                    QStringLiteral("main_limiter")),
+                0.0);
+        ControlObject::set(ConfigKey(QStringLiteral("[TrackStar]"),
+                                   QStringLiteral("main_lowcut_hz")),
                 0.0);
 
         m_pMixerDeck1 = std::make_unique<Deck>(nullptr,
