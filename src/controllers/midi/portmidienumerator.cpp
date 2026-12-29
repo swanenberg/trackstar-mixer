@@ -182,14 +182,24 @@ bool shouldLinkInputToOutput(const QString& input_name,
 QList<Controller*> PortMidiEnumerator::queryDevices() {
     qDebug() << "Scanning PortMIDI devices:";
 
-    int iNumDevices = Pm_CountDevices();
-
     QListIterator<Controller*> dev_it(m_devices);
     while (dev_it.hasNext()) {
         delete dev_it.next();
     }
 
     m_devices.clear();
+
+    // TrackStar: PortMidi lists the MIDI ports once, at Pm_Initialize() — in our constructor, which
+    // runs before the Mixer starts the Bot helper. The helper's virtual "RobotDJ" port was therefore
+    // missing from the scan on a cold start and Autopilot could load tracks but never do a move.
+    // Nothing is open here (the old devices were just deleted), so ask PortMidi again.
+    Pm_Terminate();
+    PmError reinitErr = Pm_Initialize();
+    if (reinitErr != pmNoError) {
+        qWarning() << "PortMidi error:" << Pm_GetErrorText(reinitErr);
+    }
+
+    int iNumDevices = Pm_CountDevices();
 
     const PmDeviceInfo* inputDeviceInfo = nullptr;
     const PmDeviceInfo* outputDeviceInfo = nullptr;

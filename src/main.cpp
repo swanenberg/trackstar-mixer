@@ -327,7 +327,16 @@ int main(int argc, char * argv[]) {
 #endif
 
     // When the last window is closed, terminate the Qt event loop.
-    QObject::connect(&app, &MixxxApplication::lastWindowClosed, &app, &MixxxApplication::quit);
+    // TrackStar: queued. A quit from outside (Dock > Quit, "Quit & Reopen" in System Settings, an
+    // AppleEvent) closes the windows from inside applicationShouldTerminate; a direct quit() there
+    // called [NSApp terminate:] a second time and AppKit went straight to exit() — past runMixxx()'s
+    // shutdown, so the main thread's database connection was torn down after QtSql's statics and the
+    // Mixer crashed on every such quit (18-12-2026, Brecht: "hij crasht de hele tijd als je hem afsluit").
+    QObject::connect(&app,
+            &MixxxApplication::lastWindowClosed,
+            &app,
+            &MixxxApplication::quit,
+            Qt::QueuedConnection);
 
     int exitCode = runMixxx(&app, args);
 

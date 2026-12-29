@@ -22,6 +22,7 @@ const QString kBundleExe = QStringLiteral(
         "/Applications/TrackStar DJ Bot.app/Contents/MacOS/TrackStar DJ Bot");
 
 qint64 s_lastStartMs = 0;
+bool s_clearedLeftovers = false;
 qint64 s_pid = 0; // the helper we started (via sh -c exec, so this is the helper itself)
 
 QString resolveCommand(UserSettingsPointer pConfig) {
@@ -70,6 +71,27 @@ bool ensureBotService(UserSettingsPointer pConfig, int waitForLinkMs) {
                     QStringLiteral("0")) {
         return false;
     }
+#ifndef _WIN32
+    if (!s_clearedLeftovers) {
+        // Once per Mixer run: a helper left over from an earlier run goes, and we start our own. The
+        // helper only stops half a minute after its Mixer is gone, so a quick restart used to adopt
+        // the old one — which macOS counts as a separate process: the "access data from other apps"
+        // permission then bounced between the two and the prompt came back every few seconds
+        // (18-12-2026, Brecht: "hij blijft maar om goedkeuring vragen"). Also clears --link orphans
+        // and a helper still running the Bot of an older bundle.
+        s_clearedLeftovers = true;
+        QProcess::execute(QStringLiteral("/usr/bin/pkill"),
+                {QStringLiteral("-f"), QStringLiteral("Contents/MacOS/TrackStar DJ Bot --(serve|link)")});
+        QElapsedTimer gone;
+        gone.start();
+        while (gone.elapsed() < 3000 && localPortOpen(kBotServicePort, 100)) {
+            QThread::msleep(100);
+        }
+        if (gone.elapsed() >= 100) {
+            kLogger.info() << "cleared a Bot helper left from an earlier run after" << gone.elapsed() << "ms";
+        }
+    }
+#endif
     if (localPortOpen(kBotServicePort)) {
         return true;
     }
