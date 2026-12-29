@@ -278,6 +278,43 @@ TEST_F(KeyUtilsTest, ShortestStepsToKey) {
     }
 }
 
+TEST_F(KeyUtilsTest, GentleStepsToCompatibleKey) {
+    using namespace mixxx::track::io::key;
+    // Already compatible: same, relative, neighbours -> untouched
+    EXPECT_EQ(0, KeyUtils::gentleStepsToCompatibleKey(C_MAJOR, C_MAJOR, 1));
+    EXPECT_EQ(0, KeyUtils::gentleStepsToCompatibleKey(C_MAJOR, A_MINOR, 1));
+    EXPECT_EQ(0, KeyUtils::gentleStepsToCompatibleKey(C_MAJOR, G_MAJOR, 1));
+    EXPECT_EQ(0, KeyUtils::gentleStepsToCompatibleKey(C_MAJOR, D_MINOR, 1));
+    // One semitone solves it
+    EXPECT_EQ(1, KeyUtils::gentleStepsToCompatibleKey(C_MAJOR, D_FLAT_MAJOR, 1));
+    EXPECT_EQ(-1, KeyUtils::gentleStepsToCompatibleKey(C_MAJOR, B_MAJOR, 1));
+    EXPECT_EQ(-1, KeyUtils::gentleStepsToCompatibleKey(C_MAJOR, E_MAJOR, 1));
+    // Tritone: up and down both fit, down wins
+    EXPECT_EQ(-1, KeyUtils::gentleStepsToCompatibleKey(C_MAJOR, F_SHARP_MAJOR, 1));
+    // Would need two semitones: leave the track alone unless allowed
+    EXPECT_EQ(0, KeyUtils::gentleStepsToCompatibleKey(C_MAJOR, D_MAJOR, 1));
+    EXPECT_EQ(2, KeyUtils::gentleStepsToCompatibleKey(C_MAJOR, D_MAJOR, 2));
+    // The target's tuning counts towards the limit
+    EXPECT_EQ(0, KeyUtils::gentleStepsToCompatibleKey(C_MAJOR, D_FLAT_MAJOR, 1, 0.4));
+    EXPECT_EQ(1, KeyUtils::gentleStepsToCompatibleKey(C_MAJOR, D_FLAT_MAJOR, 1, -0.4));
+    // Off
+    EXPECT_EQ(0, KeyUtils::gentleStepsToCompatibleKey(C_MAJOR, D_FLAT_MAJOR, 0));
+    // A shift stays within the limit, is only made for keys that clash, and solves the clash
+    for (int k = C_MAJOR; k <= B_MINOR; ++k) {
+        for (int t = C_MAJOR; t <= B_MINOR; ++t) {
+            const auto key = static_cast<ChromaticKey>(k);
+            const auto target = static_cast<ChromaticKey>(t);
+            const int steps = KeyUtils::gentleStepsToCompatibleKey(key, target, 1);
+            EXPECT_LE(abs(steps), 1);
+            if (steps != 0) {
+                const auto compatible = KeyUtils::getCompatibleKeys(target);
+                EXPECT_FALSE(compatible.contains(key));
+                EXPECT_TRUE(compatible.contains(KeyUtils::scaleKeySteps(key, steps)));
+            }
+        }
+    }
+}
+
 TEST_F(KeyUtilsTest, GetCompatibleKeys) {
     // The relative major/minor, the perfect 4th major/minor and the
     // perfect 5th major/minor are all compatible. This is easily

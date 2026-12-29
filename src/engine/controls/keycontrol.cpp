@@ -12,8 +12,17 @@
 #include "mixer/playermanager.h"
 #include "moc_keycontrol.cpp"
 #include "track/keyutils.h"
+#include "trackstar/tuning.h"
 
 constexpr bool kEnableDebugOutput = false;
+
+namespace {
+// TrackStar: key sync shifts a track by at most this many semitones (0 = never).
+const QString kKeySyncMax = QStringLiteral("key_sync_max");
+constexpr double kKeySyncMaxDefault = 1.0;
+// Smaller tuning differences with the other deck are not worth a pitch shift.
+constexpr double kKeySyncIgnoreOffset = 0.2;
+} // namespace
 
 KeyControl::KeyControl(const QString& group,
         UserSettingsPointer pConfig)
@@ -119,6 +128,9 @@ KeyControl::KeyControl(const QString& group,
     // m_pitchRateInfo members are initialized with default values, only keylock
     // is persistent and needs to be updated from config
     m_pitchRateInfo.keylock = m_pKeylock->toBool();
+
+    // Create the knob here, on the main thread; syncKey() runs in the controller thread.
+    trackstar::tuning(kKeySyncMax, kKeySyncMaxDefault);
 }
 
 KeyControl::PitchTempoRatio KeyControl::getPitchTempoRatio() {
@@ -477,10 +489,24 @@ bool KeyControl::syncKey(EngineBuffer* pOtherEngineBuffer) {
         return false;
     }
 
-    int stepsToTake = KeyUtils::shortestStepsToCompatibleKey(thisFileKey, otherKey);
-    double pitchToTakeOctaves = (stepsToTake + otherDistance) / 12.0;
+    // TrackStar: only shift when the keys really clash and a small step solves it.
+    // Upstream shifts up to 2.5 semitones for any key, which makes vocals
+    // unrecognisable and costs sound quality.
+    const ConfigKey maxShiftKey(QStringLiteral("[TrackStar]"), kKeySyncMax);
+    const double maxShift = ControlObject::exists(maxShiftKey)
+            ? ControlObject::get(maxShiftKey)
+            : kKeySyncMaxDefault;
+    if (fabs(otherDistance) < kKeySyncIgnoreOffset) {
+        otherDistance = 0.0;
+    }
+    const int stepsToTake = KeyUtils::gentleStepsToCompatibleKey(
+            thisFileKey, otherKey, maxShift, otherDistance);
+    double pitch = stepsToTake + otherDistance;
+    if (fabs(pitch) > maxShift + 0.001) {
+        pitch = 0.0;
+    }
 
-    m_pPitch->set(pitchToTakeOctaves * 12);
-    slotPitchChanged(pitchToTakeOctaves * 12);
+    m_pPitch->set(pitch);
+    slotPitchChanged(pitch);
     return true;
 }

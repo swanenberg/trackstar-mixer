@@ -669,8 +669,8 @@ void Tooltips::addStandardTooltips() {
     // TODO(owen): find a better phrase for "the other deck"
     add("sync_reset_key")
             << tr("Sync and Reset Key")
-            << QString("%1: %2").arg(leftClick, tr("Sets the pitch to a key that allows a harmonic transition "
-                                                   "from the other track. Requires a detected key on both involved decks."))
+            << QString("%1: %2").arg(leftClick, tr("Shifts the key by one semitone at most, and only if it clashes "
+                                                   "with the other track. Requires a detected key on both involved decks."))
             << QString("%1: %2").arg(rightClick, tr("Resets the key to the original track key."));
 
     add("sync_leader")

@@ -90,6 +90,17 @@ class KeyUtils {
     static int shortestStepsToCompatibleKey(mixxx::track::io::key::ChromaticKey key,
                                             mixxx::track::io::key::ChromaticKey target_key);
 
+    /// TrackStar: the smallest shift (in semitones, at most +-maxSteps) that makes `key`
+    /// harmonically compatible with `target_key` (same, relative or neighbouring key on
+    /// the Circle of Fifths). Returns 0 when the keys already fit, and also when no
+    /// shift within the limit helps: then the track keeps its original pitch.
+    /// `offset` is the fine tuning of the target in semitones; it counts towards the limit.
+    /// If up and down are equally far, down wins (raised vocals sound unnatural sooner).
+    static int gentleStepsToCompatibleKey(mixxx::track::io::key::ChromaticKey key,
+            mixxx::track::io::key::ChromaticKey target_key,
+            double maxSteps,
+            double offset = 0.0);
+
     /// Returns a list of keys that are harmonically compatible with key using
     /// the Circle of Fifths (including the key itself).
     static QList<mixxx::track::io::key::ChromaticKey> getCompatibleKeys(

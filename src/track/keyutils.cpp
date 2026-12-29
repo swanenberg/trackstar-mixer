@@ -4,6 +4,9 @@
 #include <QPair>
 #include <QRegularExpression>
 #include <QtDebug>
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
 
 #include "preferences/keydetectionsettings.h"
 #include "util/color/colorpalette.h"
@@ -743,6 +746,46 @@ int KeyUtils::shortestStepsToCompatibleKey(
     }
     // tonic match
     return shortestDistance; // in the range of -2 .. +2
+}
+
+// static
+int KeyUtils::gentleStepsToCompatibleKey(
+        mixxx::track::io::key::ChromaticKey key,
+        mixxx::track::io::key::ChromaticKey target_key,
+        double maxSteps,
+        double offset) {
+    if (!ChromaticKey_IsValid(key) ||
+            key == mixxx::track::io::key::INVALID ||
+            !ChromaticKey_IsValid(target_key) ||
+            target_key == mixxx::track::io::key::INVALID) {
+        return 0;
+    }
+
+    // The open key number is the position on the Circle of Fifths (1..12) and is
+    // shared by relative major/minor keys, so the mode does not matter here.
+    const int targetNumber = keyToOpenKeyNumber(target_key);
+    const auto fits = [&](int steps) {
+        const int number = keyToOpenKeyNumber(scaleKeySteps(key, steps));
+        const int distance = std::abs(number - targetNumber);
+        return std::min(distance, 12 - distance) <= 1;
+    };
+
+    if (fits(0)) {
+        return 0;
+    }
+    int best = 0;
+    double bestShift = maxSteps + 0.001;
+    // Downwards first, so that it wins a tie.
+    for (const int direction : {-1, 1}) {
+        for (int steps = 1; steps <= 6; ++steps) {
+            const double shift = std::fabs(direction * steps + offset);
+            if (shift < bestShift && fits(direction * steps)) {
+                best = direction * steps;
+                bestShift = shift;
+            }
+        }
+    }
+    return best;
 }
 
 QList<mixxx::track::io::key::ChromaticKey> KeyUtils::getCompatibleKeys(

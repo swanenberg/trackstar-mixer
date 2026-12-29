@@ -63,6 +63,31 @@ TEST_F(EngineBufferTest, DisableKeylockKeepsPitch) {
     ASSERT_NEAR(0.5, ControlObject::get(ConfigKey(m_sGroup1, "pitch")), 1e-10);
 }
 
+TEST_F(EngineBufferTest, SyncKeyShiftsAtMostOneSemitone) {
+    // TrackStar: key sync leaves a track alone unless one semitone solves a key clash.
+    const ConfigKey pitch1(m_sGroup1, "pitch");
+    const auto syncWith = [&](double thisKey, double otherKey) {
+        ControlObject::set(ConfigKey(m_sGroup1, "file_key"), thisKey);
+        ControlObject::set(ConfigKey(m_sGroup2, "file_key"), otherKey);
+        ProcessBuffer();
+        ControlObject::set(ConfigKey(m_sGroup1, "sync_key"), 1.0);
+        ControlObject::set(ConfigKey(m_sGroup1, "sync_key"), 0.0);
+        ProcessBuffer();
+        return ControlObject::get(pitch1);
+    };
+    ControlObject::set(ConfigKey(m_sGroup1, "keylock"), 1.0);
+    ControlObject::set(ConfigKey(m_sGroup2, "keylock"), 1.0);
+    m_pMixerDeck1->loadFakeTrack(false, 120.0);
+    m_pMixerDeck2->loadFakeTrack(false, 120.0);
+    ProcessBuffer();
+
+    constexpr double kC = 1, kDFlat = 2, kD = 3, kG = 8, kB = 12;
+    EXPECT_NEAR(1.0, syncWith(kC, kDFlat), 1e-9);
+    EXPECT_NEAR(-1.0, syncWith(kC, kB), 1e-9);
+    EXPECT_NEAR(0.0, syncWith(kC, kG), 1e-9); // fits already; also undoes the old shift
+    EXPECT_NEAR(0.0, syncWith(kC, kD), 1e-9); // would need two semitones
+}
+
 TEST_F(EngineBufferTest, TrackLoadResetsPitch) {
     // When a new track is loaded, the pitch value should be reset.
     config()->setValue(ConfigKey("[Controls]", "SpeedAutoReset"),
