@@ -21,8 +21,10 @@ class BiquadFullKillEQEffectGroupState : public EffectState {
             double highFreqCorner,
             double lowCenter,
             double midCenter,
-            double highCenter);
+            double highCenter,
+            double highBellHz);
 
+    std::unique_ptr<EngineFilterBiquad1Peaking> m_highBell;
     std::unique_ptr<EngineFilterBiquad1Peaking> m_lowBoost;
     std::unique_ptr<EngineFilterBiquad1Peaking> m_midBoost;
     std::unique_ptr<EngineFilterBiquad1Peaking> m_highBoost;
@@ -51,6 +53,7 @@ class BiquadFullKillEQEffectGroupState : public EffectState {
     double m_lowCenter;
     double m_midCenter;
     double m_highCenter;
+    double m_highBellHz;
 
     SINT m_rampHoldOff;
     SINT m_groupDelay;
@@ -104,4 +107,7 @@ class BiquadFullKillEQEffect : public EffectProcessorImpl<BiquadFullKillEQEffect
     PollingControlProxy m_lowHz;
     PollingControlProxy m_midHz;
     PollingControlProxy m_highHz;
+    /// Turning the high knob down takes a bite around this frequency instead of
+    /// everything above it, so that the air stays. 0 = the shelf of m_highHz.
+    PollingControlProxy m_highBell;
 };

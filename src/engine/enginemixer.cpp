@@ -198,6 +198,9 @@ EngineMixer::EngineMixer(UserSettingsPointer pConfig,
     trackstar::tuning(QStringLiteral("main_lowcut_hz"), 50.0);
     m_mainLowCutHz = PollingControlProxy(
             ConfigKey(kTrackStar, QStringLiteral("main_lowcut_hz")));
+    trackstar::tuning(QStringLiteral("main_air_db"), 2.0);
+    m_mainAirDb = PollingControlProxy(
+            ConfigKey(kTrackStar, QStringLiteral("main_air_db")));
     trackstar::tuning(QStringLiteral("main_limiter"), 1.0);
     trackstar::tuning(QStringLiteral("main_limiter_ceiling"), -0.5);
     m_finalLimiterOn = PollingControlProxy(
@@ -246,8 +249,17 @@ std::span<const CSAMPLE> EngineMixer::getSidechainBuffer() const {
 
 void EngineMixer::limitMain(std::size_t bufferSize) {
     // First the low cut, so that rumble does not make the limiter work
-    m_mainLowCut.process(
-            m_main.data(), bufferSize, m_sampleRate.toDouble(), m_mainLowCutHz.get());
+    const double sampleRate = m_sampleRate.toDouble();
+    const double lowCutHz = m_mainLowCutHz.get();
+    m_mainLowCut.process(m_main.data(),
+            bufferSize,
+            lowCutHz > 0,
+            trackstar::lowCut(lowCutHz, sampleRate));
+    const double airDb = m_mainAirDb.get();
+    m_mainAir.process(m_main.data(),
+            bufferSize,
+            airDb != 0,
+            trackstar::airShelf(10000, airDb, sampleRate));
     const bool on = m_finalLimiterOn.toBool();
     if (on) {
         if (!m_finalLimiterWasOn) {

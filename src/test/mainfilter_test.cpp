@@ -1,4 +1,4 @@
-#include "trackstar/lowcut.h"
+#include "trackstar/mainfilter.h"
 
 #include <gtest/gtest.h>
 
@@ -22,11 +22,11 @@ std::vector<CSAMPLE> sine(double hz, double seconds) {
 }
 
 /// Uneven buffer sizes: the result may not depend on them
-void run(std::vector<CSAMPLE>* pSamples, trackstar::LowCut* pFilter, double hz) {
+void run(std::vector<CSAMPLE>* pSamples, trackstar::MainFilter* pFilter, double hz) {
     std::size_t frames = 64;
     for (std::size_t pos = 0; pos < pSamples->size();) {
         const std::size_t size = std::min(frames * 2, pSamples->size() - pos);
-        pFilter->process(pSamples->data() + pos, size, kRate, hz);
+        pFilter->process(pSamples->data() + pos, size, hz > 0, trackstar::lowCut(hz, kRate));
         pos += size;
         frames = frames == 64 ? 1024 : (frames == 1024 ? 1 : 64);
     }
@@ -35,7 +35,7 @@ void run(std::vector<CSAMPLE>* pSamples, trackstar::LowCut* pFilter, double hz) 
 double response(double hz, double cut) {
     const auto in = sine(hz, 3);
     auto out = in;
-    trackstar::LowCut filter;
+    trackstar::MainFilter filter;
     run(&out, &filter, cut);
     double inPower = 0;
     double outPower = 0;
@@ -46,7 +46,7 @@ double response(double hz, double cut) {
     return 10 * std::log10(outPower / inPower);
 }
 
-TEST(LowCutTest, Response) {
+TEST(MainFilterTest, Response) {
     for (const double hz : {20, 30, 40, 50, 60, 80, 100, 120, 200, 1000, 10000}) {
         std::cout << "lowcut 50: " << hz << " Hz = "
                   << std::round(response(hz, 50) * 100) / 100 << " dB\n";
@@ -58,26 +58,53 @@ TEST(LowCutTest, Response) {
     EXPECT_NEAR(0.0, response(1000, 50), 0.01);
 }
 
-TEST(LowCutTest, OffIsBitExact) {
+TEST(MainFilterTest, AirOnlyLiftsTheTop) {
+    const auto air = [](double hz) {
+        const auto in = sine(hz, 1);
+        auto out = in;
+        trackstar::MainFilter filter;
+        filter.process(out.data(), out.size() / 2, true, trackstar::airShelf(10000, 2, kRate));
+        filter.process(out.data() + out.size() / 2,
+                out.size() / 2,
+                true,
+                trackstar::airShelf(10000, 2, kRate));
+        double inPower = 0;
+        double outPower = 0;
+        for (std::size_t i = in.size() / 2; i < in.size(); ++i) {
+            inPower += in[i] * in[i];
+            outPower += out[i] * out[i];
+        }
+        return 10 * std::log10(outPower / inPower);
+    };
+    for (const double hz : {100, 1000, 3150, 5000, 8000, 10000, 12000, 16000}) {
+        std::cout << "centre air: " << hz << " Hz = " << std::round(air(hz) * 100) / 100 << " dB\n";
+    }
+    EXPECT_NEAR(0.0, air(1000), 0.02);
+    EXPECT_LT(air(5000), 0.15); // not the harsh range
+    EXPECT_NEAR(1.0, air(10000), 0.05);
+    EXPECT_NEAR(1.9, air(16000), 0.15);
+}
+
+TEST(MainFilterTest, OffIsBitExact) {
     const auto in = sine(40, 1);
     auto out = in;
-    trackstar::LowCut filter;
+    trackstar::MainFilter filter;
     run(&out, &filter, 0);
     EXPECT_EQ(in, out);
     // and again after it has been on
     run(&out, &filter, 50);
-    filter.process(out.data(), 2048, kRate, 0);
+    filter.process(out.data(), 2048, false, {});
     out = in;
     run(&out, &filter, 0);
     EXPECT_EQ(in, out);
 }
 
-TEST(LowCutTest, SwitchingDoesNotClick) {
+TEST(MainFilterTest, SwitchingDoesNotClick) {
     auto samples = sine(60, 2);
-    trackstar::LowCut filter;
+    trackstar::MainFilter filter;
     int block = 0;
     for (std::size_t pos = 0; pos + 2048 <= samples.size(); pos += 2048, ++block) {
-        filter.process(samples.data() + pos, 2048, kRate, block / 10 % 2 ? 50 : 0);
+        filter.process(samples.data() + pos, 2048, block / 10 % 2, trackstar::lowCut(50, kRate));
     }
     // Largest second difference; a click is a jump far above that of the sine
     double bend = 0;
@@ -88,11 +115,11 @@ TEST(LowCutTest, SwitchingDoesNotClick) {
     EXPECT_LT(bend, 0.001);
 }
 
-TEST(LowCutTest, SurvivesInvalidSamples) {
+TEST(MainFilterTest, SurvivesInvalidSamples) {
     auto samples = sine(1000, 1);
     samples[1000] = std::numeric_limits<float>::quiet_NaN();
     samples[2001] = std::numeric_limits<float>::infinity();
-    trackstar::LowCut filter;
+    trackstar::MainFilter filter;
     run(&samples, &filter, 50);
     double peak = 0;
     for (std::size_t i = samples.size() / 2; i < samples.size(); ++i) {

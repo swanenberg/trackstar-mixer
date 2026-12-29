@@ -26,7 +26,7 @@ class EqMidFrequencyTest : public MixxxTest {
     }
 
     /// Gain in dB for a sine of `hz` with `knob` at `value` (1 = neutral)
-    double response(double hz, double value, const QString& knob = "mid") {
+    double response(double hz, double value, const QString& knob = "mid", bool killHigh = false) {
         constexpr SINT kFrames = 1024;
         const mixxx::EngineParameters engine(mixxx::audio::SampleRate(44100), kFrames);
         BiquadFullKillEQEffect effect;
@@ -37,6 +37,7 @@ class EqMidFrequencyTest : public MixxxTest {
                     EngineEffectParameterPointer(new EngineEffectParameter(pParameter)));
         }
         parameters.value(knob)->setValue(value);
+        parameters.value("killHigh")->setValue(killHigh ? 1 : 0);
         effect.loadEngineEffectParameters(parameters);
         BiquadFullKillEQEffectGroupState state(engine);
         std::vector<CSAMPLE> in(kFrames * 2);
@@ -69,10 +70,13 @@ class EqMidFrequencyTest : public MixxxTest {
         ControlObject::set(ConfigKey("[TrackStar]", "eq_mid_hz"), hz);
     }
 
-    void print(const QString& knob, double knobHz) {
-        ControlObject::set(ConfigKey("[TrackStar]", "eq_" + knob + "_hz"), knobHz);
+    void print(const QString& tuningKnob, double knobHz, QString knob = QString()) {
+        if (knob.isEmpty()) {
+            knob = tuningKnob;
+        }
+        ControlObject::set(ConfigKey("[TrackStar]", "eq_" + tuningKnob + "_hz"), knobHz);
         for (const double value : {2.0, 0.5, 0.0}) {
-            std::cout << "centre " << knob.toStdString() << " " << knobHz << " knob "
+            std::cout << "centre " << tuningKnob.toStdString() << " " << knobHz << " knob "
                       << value << ":";
             for (const double hz : {40, 60, 80, 120, 200, 400, 1000, 2000, 3150, 5000, 8000, 12000}) {
                 std::cout << "  " << hz << "="
@@ -89,7 +93,7 @@ class EqMidFrequencyTest : public MixxxTest {
 TEST_F(EqMidFrequencyTest, MidKnobIsCenteredAtTheSetFrequency) {
     response(1000, 1); // creates the knob
     const double kHz[] = {100, 250, 400, 800, 1250, 2000, 3150, 5000, 8000, 12000};
-    for (const double center : {0.0, 2000.0}) {
+    for (const double center : {0.0, 1500.0}) {
         setMidHz(center);
         for (const double knob : {0.63, 0.5, 0.0}) {
             std::cout << "centre " << center << " knob " << knob << ":";
@@ -99,10 +103,10 @@ TEST_F(EqMidFrequencyTest, MidKnobIsCenteredAtTheSetFrequency) {
             std::cout << std::endl;
         }
     }
-    setMidHz(2000);
-    EXPECT_NEAR(-6.0, response(2000, 0.5), 0.2);
-    EXPECT_GT(response(400, 0.5), -1.5); // the warmth stays
-    EXPECT_NEAR(0.0, response(2000, 1.0), 0.01);
+    setMidHz(1500);
+    EXPECT_NEAR(-6.0, response(1500, 0.5), 0.2);
+    EXPECT_GT(response(400, 0.5), -1.0); // the warmth stays
+    EXPECT_NEAR(0.0, response(1500, 1.0), 0.01);
     setMidHz(0); // as in Mixxx
     EXPECT_NEAR(-6.0, response(790, 0.5), 0.2);
     EXPECT_GT(response(3150, 0.5), -2.5);
@@ -110,18 +114,33 @@ TEST_F(EqMidFrequencyTest, MidKnobIsCenteredAtTheSetFrequency) {
 
 TEST_F(EqMidFrequencyTest, HighAndLowKnobsMoveToo) {
     response(1000, 1); // creates the knobs
-    for (const double hz : {0.0, 80.0}) {
+    ControlObject::set(ConfigKey("[TrackStar]", "eq_high_bell_hz"), 0);
+    for (const double hz : {0.0, 120.0}) {
         print("low", hz);
     }
+    EXPECT_LT(response(120, 0.5, "low"), -2.8);
+    EXPECT_GT(response(400, 0.5, "low"), -1.2);
+    EXPECT_LT(response(80, 0.0, "low"), -30.0);
     print("high", 0);
     const double oldAt2k = response(2000, 0.5, "high");
     const double oldKill = response(8000, 0.0, "high");
-    print("high", 6000);
+    print("high", 7500);
     EXPECT_GT(response(2000, 0.5, "high"), oldAt2k + 0.5); // out of the mid knob's way
     EXPECT_LT(response(12000, 0.5, "high"), -4.0);         // still a real high knob
     EXPECT_LT(oldKill, -30.0);
     EXPECT_LT(response(8000, 0.0, "high"), -30.0); // the kill still kills
     EXPECT_NEAR(0.0, response(8000, 1.0, "high"), 0.01);
+}
+
+TEST_F(EqMidFrequencyTest, HighKnobLeavesTheAir) {
+    response(1000, 1); // creates the knobs
+    print("high_bell", 4000, "high");
+    EXPECT_NEAR(-6.0, response(4000, 0.5, "high"), 0.2);
+    EXPECT_GT(response(12000, 0.5, "high"), -1.2);
+    EXPECT_LT(response(4000, 0.0, "high"), -20.0);
+    EXPECT_GT(response(12000, 0.0, "high"), -6.5);     // also when fully down
+    EXPECT_LT(response(12000, 1.0, "high", true), -30); // the kill button kills
+    EXPECT_NEAR(0.0, response(12000, 1.0, "high"), 0.01);
 }
 
 } // namespace
